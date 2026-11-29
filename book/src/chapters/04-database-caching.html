@@ -1736,3 +1736,1269 @@ sequenceDiagram
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 4.10 -->
+<h2 id="s4-swcache">Service worker caching</h2>
+<p class="overview">A service worker is a script that sits between the page and the network and decides, for each request, whether to answer from a cache, the network or its own code. This makes offline use and instant repeat loads possible, and it is also the easiest cache to get wrong. Chapter 3 introduced the strategies for speed (<a class="secref" href="#s3-sw"></a>). This topic covers the lifecycle, the Cache API, each strategy, versioning and the update flow, Workbox, offline fallbacks and the pitfalls.</p>
+
+<h3 id="s4-sw-lifecycle">The lifecycle: register, install, activate, fetch</h3>
+<p>
+  A page <strong>registers</strong> a worker with <code>navigator.serviceWorker.register('/sw.js')</code>. It works only on HTTPS and <code>localhost</code>, and its <strong>scope</strong> (the URLs it controls) defaults to the folder of the script, so a worker at <code>/sw.js</code> controls the whole site and one at <code>/app/sw.js</code> only <code>/app/</code>. The browser downloads the script and fires the events in <a class="figref" href="#f4-sw-seq"></a>. <strong><code>install</code></strong> runs once for each new version: it is the place to <em>precache</em> the files the app needs. <strong><code>activate</code></strong> runs when the version takes over: it is the place to delete old caches. After that the worker receives a <strong><code>fetch</code></strong> event for every request from the pages it controls. The state diagram of these stages is in Chapter 3 (<a class="figref" href="#f3-sw-lifecycle"></a>), and this topic follows the events themselves.
+</p>
+<figure class="diagram" id="f4-sw-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant P as Page
+  participant B as Browser
+  participant W as Service worker
+  P->>B: register sw.js
+  B->>W: download and start
+  W->>W: install event, precache files
+  W->>W: activate event, delete old caches
+  P->>W: request a file
+  W-->>P: fetch event, answer from cache or network
+  </pre>
+  <figcaption>The service worker events in order: install, activate, then fetch for each request</figcaption>
+  <p class="credit">Concept: the service worker lifecycle explained on web.dev and in MDN's service worker guide. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  Four facts to keep. The <strong>first page load is not controlled</strong>: the worker installs during it and takes control on the next navigation, unless it calls <code>clients.claim()</code>. A worker is <strong>event driven</strong> and can be stopped by the browser whenever it is idle, so it cannot keep state in variables: use caches or IndexedDB. Every event that does asynchronous work must call <code>event.waitUntil(promise)</code> (or <code>respondWith</code>), or the browser may stop the worker before the work finishes. And the worker has no DOM and no <code>localStorage</code>, but it has <code>fetch</code>, the Cache API and IndexedDB.
+</p>
+
+<h3 id="s4-cache-api">The Cache API</h3>
+<p>
+  The <strong>Cache API</strong> (<code>caches</code>) stores <strong>Request and Response pairs</strong> in named caches. It is separate from the HTTP cache and is fully controlled by your code: nothing expires on its own, and an entry stays until you delete it or the browser evicts the origin under storage pressure (<a class="secref" href="#s4-quota"></a>). It is available in pages and workers. <a class="figref" href="#f4-cache-api"></a> lists the methods and the rules the script verifies.
+</p>
+<figure class="diagram" id="f4-cache-api">
+  <table class="stack">
+    <thead><tr><th>Method</th><th>Purpose</th><th>Rule seen in the demo</th></tr></thead>
+    <tbody>
+      <tr><td><code>caches.open(name)</code></td><td>Get or create a named cache</td><td>Use versioned names such as <code>assets-v5</code></td></tr>
+      <tr><td><code>cache.add(url)</code>, <code>addAll([...])</code></td><td>Fetch and store</td><td>Fails the whole call if any response is not OK</td></tr>
+      <tr><td><code>cache.put(request, response)</code></td><td>Store a response you already have</td><td>Rejects POST requests, <code>206</code> partial responses and <code>Vary: *</code></td></tr>
+      <tr><td><code>cache.match(request, options)</code></td><td>Look up one entry</td><td>The query string is part of the key unless <code>ignoreSearch</code> is set</td></tr>
+      <tr><td><code>cache.delete(request)</code>, <code>caches.delete(name)</code></td><td>Remove an entry or a whole cache</td><td>This is how old versions are cleaned</td></tr>
+      <tr><td><code>cache.keys()</code>, <code>caches.keys()</code></td><td>List requests or cache names</td><td>Used in <code>activate</code> to find old caches</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The Cache API methods and the rules the demo confirmed</figcaption>
+</figure>
+<p>
+  The script ran in a real browser. A stored response came back unchanged on every <code>match</code>, with no network, until replaced. A different query string was a miss unless <code>ignoreSearch</code> was set. A POST and a <code>206</code> response could not be stored, and a response with <code>Vary: *</code> could not be matched. One more rule is easy to miss: <strong>a response body can be read only once</strong>, so to both store and return a response you must <code>response.clone()</code> before reading or storing it.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/cache-api.js"></code></pre>
+<p>
+  Also know that the Cache API sits <em>beside</em> the HTTP cache, not instead of it: <code>cache.add()</code> and <code>fetch()</code> inside a worker go through the HTTP cache first, so a file with a long <code>max-age</code> can be re-stored from an old copy. Use <code>new Request(url, { cache: 'reload' })</code> when you need a fresh download (the offline-fallback script below does).
+</p>
+
+<h3 id="s4-sw-strategies">Caching strategies: which one fits which request</h3>
+<p>
+  Inside the <code>fetch</code> handler you choose a <strong>strategy</strong> per kind of request. Chapter 3 shows a choice by symptom and a working script for three strategies. <a class="figref" href="#f4-strategy-table"></a> compares all five on the properties that matter in a design discussion.
+</p>
+<figure class="diagram" id="f4-strategy-table">
+  <table class="stack">
+    <thead><tr><th>Strategy</th><th>How it answers</th><th>Speed</th><th>Freshness</th><th>Works offline</th><th>Best for</th></tr></thead>
+    <tbody>
+      <tr><td>Cache first</td><td>Cache, network only on a miss</td><td>Fastest</td><td>Never refreshed unless the name changes</td><td>Yes</td><td>Hashed assets, fonts</td></tr>
+      <tr><td>Network first</td><td>Network, cache if it fails or is slow</td><td>Network speed</td><td>Latest</td><td>Yes, with the last copy</td><td>Pages, data that must be current</td></tr>
+      <tr><td>Stale while revalidate</td><td>Cache now, refresh behind</td><td>Fast</td><td>One request old</td><td>Yes</td><td>Feeds, avatars, config</td></tr>
+      <tr><td>Cache only</td><td>Cache, never the network</td><td>Fast</td><td>Only what was precached</td><td>Yes</td><td>The offline page and the app shell</td></tr>
+      <tr><td>Network only</td><td>Network, never the cache</td><td>Network speed</td><td>Latest</td><td>No</td><td>Writes, payments, anything uncacheable</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The five service worker strategies compared</figcaption>
+  <p class="credit">Concept: the strategies described in the Workbox documentation and in web.dev's offline cookbook. Redrawn from scratch as a new table, nothing copied.</p>
+</figure>
+<p>
+  A strategy the table does not name is <strong>network first with a timeout</strong>: wait a short time for the network, then fall back to the cache, so a bad connection (not only no connection) does not leave the user waiting. The helper is short.
+</p>
+<pre><code class="language-javascript">// Network first, with a timeout: use the cache if the network is slow (a "lie-fi" connection), not only when it is down.
+async function networkFirst(request, cacheName, timeoutMs = 3000) {
+  const cache = await caches.open(cacheName);
+  try {
+    const timeout = new Promise((_, reject) =&gt; setTimeout(() =&gt; reject(new Error('timeout')), timeoutMs));
+    const response = await Promise.race([fetch(request), timeout]);
+    if (response.ok) cache.put(request, response.clone());             // clone: the body can be read only once
+    return response;
+  } catch {
+    return (await cache.match(request)) || Response.error();             // nothing cached either: let the page show its error state
+  }
+}</code></pre>
+<p>
+  Match the strategy to the content, not to the app. One worker normally uses several: cache first for the hashed bundle, network first for HTML and the account API, stale-while-revalidate for images and the feed, network only for POST requests.
+</p>
+
+<h3 id="s4-sw-update">Versioning, cleanup and the update flow</h3>
+<p>
+  The browser checks for a new worker whenever a page loads (at most about once a day for the check itself, VERIFY), by fetching the script and comparing it <strong>byte for byte</strong> with the current one. Any change starts an update. The new version runs <code>install</code> while the old one still controls the pages, and then <strong>waits</strong>, because switching under open pages could run old page code with new cached files. It activates when all pages using the old version have closed, or earlier if the worker calls <code>skipWaiting()</code>. <a class="figref" href="#f4-sw-update"></a> shows the sequence with the safe, user-approved variant.
+</p>
+<figure class="diagram" id="f4-sw-update">
+  <pre class="mermaid">
+sequenceDiagram
+  participant P as Page
+  participant O as Old worker v1
+  participant N as New worker v2
+  P->>N: update check finds a changed sw.js
+  N->>N: install, precache into static-v2
+  Note over N: Waiting, v1 still controls the page
+  N-->>P: update found, installed
+  P->>P: Show a banner: new version available
+  P->>N: Message: skip waiting
+  N->>N: activate, delete static-v1
+  N-->>P: controllerchange
+  P->>P: Reload to use the new files
+  </pre>
+  <figcaption>The update flow: install beside the old version, wait, then switch when the user agrees</figcaption>
+</figure>
+<p>
+  The script runs this in a real browser, and <a class="figref" href="#f4-sw-update-results"></a> shows the three snapshots. After the update was found, both caches existed, v2 was waiting and v1 was still the one controlling the page. After the page sent the skip message, v2 controlled the page, and a moment later the activate step had deleted <code>static-v1</code>. The open page still ran the old <code>app.js</code> it had loaded, so a reload is needed to use the new code.
+</p>
+<figure class="diagram" id="f4-sw-update-results">
+  <table class="stack">
+    <thead><tr><th>Step</th><th>Controlling the page</th><th>Waiting worker</th><th>Caches</th></tr></thead>
+    <tbody>
+      <tr><td>1. v1 installed and active</td><td>v1</td><td>No</td><td><code>static-v1</code></td></tr>
+      <tr><td>2. v2 downloaded and installed</td><td>v1</td><td>Yes</td><td><code>static-v1</code>, <code>static-v2</code></td></tr>
+      <tr><td>3. user accepted, v2 activated</td><td>v2</td><td>No</td><td><code>static-v2</code> (after the cleanup finished)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Measured states of the service worker update demo</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/sw-update-flow.js"></code></pre>
+<p>
+  The design choices. <strong>Version every cache</strong> in its name and delete the others on <code>activate</code>. <strong>Never cache the worker script</strong> for long (serve it with <code>no-cache</code>), otherwise updates are delayed. <code>skipWaiting()</code> called automatically is simple but can mix versions: an open page built for v1 may start receiving v2 files. The user-approved update above is safer for apps with state in the page. Simple sites often accept automatic <code>skipWaiting()</code> together with a reload prompt. Either way, show the user that a new version is ready.
+</p>
+
+<h3 id="s4-workbox">Workbox</h3>
+<p>
+  <strong>Workbox</strong> is Google's set of libraries for service workers. It replaces hand-written fetch handlers with <strong>routes</strong> (match a request, apply a strategy), adds <strong>precaching with revisions</strong> (your build tool injects the list of files and their hashes, and Workbox downloads, updates and cleans them), <strong>expiration</strong> (maximum entries and maximum age per cache), and extras such as background sync for failed writes and navigation preload helpers. <a class="figref" href="#f4-workbox"></a> maps the common needs to Workbox features. The two files show a service worker source with several routes, and the build step that injects the precache list. They need <code>npm install</code>, so they were only syntax-checked, and API names should be checked against the current docs (VERIFY).
+</p>
+<figure class="diagram" id="f4-workbox">
+  <table class="stack">
+    <thead><tr><th>Need</th><th>Workbox feature</th><th>Replaces</th></tr></thead>
+    <tbody>
+      <tr><td>Cache the app shell with updates</td><td><code>precacheAndRoute</code> with a build-time manifest</td><td>Manual <code>addAll</code>, version names and cleanup</td></tr>
+      <tr><td>A strategy per URL pattern</td><td><code>registerRoute</code> with <code>CacheFirst</code>, <code>NetworkFirst</code>, <code>StaleWhileRevalidate</code></td><td>A long <code>fetch</code> handler with <code>if</code> chains</td></tr>
+      <tr><td>Limit cache growth</td><td><code>ExpirationPlugin</code> (entries, age)</td><td>Manual deletion loops</td></tr>
+      <tr><td>Do not cache errors</td><td><code>CacheableResponsePlugin</code></td><td>Checks on <code>response.ok</code></td></tr>
+      <tr><td>Retry failed writes offline</td><td>Background Sync plugin</td><td>A hand-built outbox (with the same idempotency needs)</td></tr>
+      <tr><td>Offline page for navigations</td><td><code>setCatchHandler</code></td><td>A <code>catch</code> block in each handler</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Workbox features and the hand-written code they replace</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/workbox-sw.js"></code></pre>
+<pre><code class="language-javascript" data-src="04-database-caching/workbox-build.config.js"></code></pre>
+<p>
+  The trade-off is control against effort. Workbox saves a lot of repeated, bug-prone code and is the sensible default for production. Writing the worker by hand is reasonable for a very small one, for learning, and when you need behaviour the library does not give. In an interview, know what Workbox does <em>underneath</em>, because the questions are about the lifecycle and the cache, not the library.
+</p>
+
+<h3 id="s4-sw-offline">Offline fallback page and navigation preload</h3>
+<p>
+  The classic offline feature is a fallback: when a page request fails, show a friendly page instead of the browser's error. The script precaches <code>/offline.html</code> at install, tries the network for page navigations, and falls back to that page on failure (<a class="figref" href="#f4-sw-offline"></a>). It serves same-origin assets with stale-while-revalidate, and never handles non-GET or range requests. It also enables <strong>navigation preload</strong>. Starting a service worker after a period of inactivity takes time, and during it the page request waits. With navigation preload the browser starts the network request in parallel with the worker's start-up, and the worker reads the result from <code>event.preloadResponse</code>, so the worker does not add delay to network-first navigations.
+</p>
+<figure class="diagram" id="f4-sw-offline">
+  <pre class="mermaid">
+flowchart TB
+  N["Navigation request"] -->|"the worker handles it"| P["Use the preloaded response or fetch"]
+  P -->|"success"| OK["Show the page"]
+  P -->|"network fails"| C{"Offline page cached?"}
+  C -->|"yes"| F["Show /offline.html"]
+  C -->|"no"| E["Browser error page"]
+  </pre>
+  <figcaption>Navigation handling with an offline fallback: network first, then a cached page</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/sw-offline-fallback.js"></code></pre>
+<p>
+  A better offline experience caches <em>pages the user has visited</em> or chosen ("save for offline") and shows them with a notice that the content may be old. And the fallback page itself should be self-contained, with its CSS inline and no network dependency, because it is shown precisely when nothing else works.
+</p>
+
+<h3 id="s4-sw-pitfalls">Pitfalls and how to avoid them</h3>
+<p>
+  Service workers fail in ways that are hard to see, because a bad worker affects every future visit and can keep itself alive. <a class="figref" href="#f4-sw-pitfalls"></a> collects the most common problems. The first two cause the "my users are stuck on the old version" incident that interviewers like to ask about.
+</p>
+<figure class="diagram" id="f4-sw-pitfalls">
+  <table class="stack">
+    <thead><tr><th>Pitfall</th><th>Symptom</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td>The worker script or HTML is cached by the HTTP cache or the worker</td><td>Users are stuck on an old version</td><td>Serve <code>sw.js</code> with <code>no-cache</code>. Handle navigations network first</td></tr>
+      <tr><td>Caches are never cleaned</td><td>Old files and storage growth</td><td>Version cache names and delete the others in <code>activate</code></td></tr>
+      <tr><td><code>skipWaiting()</code> and <code>clients.claim()</code> with a page that expects the old version</td><td>A mix of old page code and new files, confusing errors</td><td>Update on user approval, or reload the page when the worker changes</td></tr>
+      <tr><td>Caching error or opaque responses</td><td>A failed request is served forever</td><td>Store only <code>response.ok</code>, and treat cross-origin opaque responses with care (their status is hidden)</td></tr>
+      <tr><td>Caching partial (<code>206</code>) responses or POST requests</td><td><code>put</code> throws, or broken media</td><td>Skip range and non-GET requests</td></tr>
+      <tr><td>Caching personalised or private responses</td><td>One user's data shown to another on a shared device</td><td>Do not cache authenticated API data, or clear caches on logout</td></tr>
+      <tr><td>Unbounded caches</td><td>Quota errors, eviction of the whole origin</td><td>Limit entries and age (Workbox expiration)</td></tr>
+      <tr><td><code>cache.add</code> going through the HTTP cache</td><td>A "new" precache holds the old file</td><td>Request with <code>cache: 'reload'</code>, and use hashed names</td></tr>
+      <tr><td>Wrong scope or an unregistered path</td><td>The worker does not control the page</td><td>Serve the script from the root, or set the <code>Service-Worker-Allowed</code> header</td></tr>
+      <tr><td>A bug ships in the worker</td><td>The site breaks and stays broken</td><td>Ship a "kill switch" worker that unregisters itself and clears caches, and test updates before release</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Service worker pitfalls, their symptoms and the fix for each</figcaption>
+</figure>
+<p>
+  Debug with the DevTools <em>Application</em> panel: it lists the registrations and their state, lets you tick <em>Update on reload</em> and <em>Bypass for network</em>, simulate offline, and inspect each cache. Test the <strong>update path</strong> as carefully as the first install, since that is where most bugs live: install version N, then deploy version N+1, and check the behaviour of a page that was open during the change.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Explain the service worker lifecycle and how an update reaches users.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A worker is registered, installs (precaches), activates (cleans up), and then handles <code>fetch</code> events. A new version installs beside the old one, waits, and takes over when old pages close or when it is told to skip waiting.</p>
+<ul>
+  <li><strong>Install:</strong> once per version. Precache the files the app needs. If one fails, the install fails and the old worker continues.</li>
+  <li><strong>Activate:</strong> the version takes over. Delete old caches here. <code>clients.claim()</code> lets it control open pages straight away.</li>
+  <li><strong>Fetch:</strong> an event for every request from controlled pages. The worker answers with a strategy.</li>
+  <li><strong>Update check:</strong> the browser compares <code>sw.js</code> byte for byte on page loads. A change starts a new install.</li>
+  <li><strong>Waiting:</strong> the new version waits so open pages keep matching their files. <code>skipWaiting()</code> ends the wait.</li>
+</ul>
+<p><strong>My choice.</strong> Show a banner "new version available", and on click send a skip message, wait for <code>controllerchange</code>, and reload. In my demo that moved control from v1 to v2 and removed the old cache.</p>
+<p><strong>Details.</strong> The first page load is not controlled. Workers are stopped when idle, so keep state in caches or IndexedDB. Serve the worker file with <code>no-cache</code>.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why not always skip waiting? (Open pages may mix old code with new files.)</li>
+  <li>What if the install fails? (The new version is discarded and the old one stays.)</li>
+  <li>How do you roll back a bad worker? (Deploy a fixed or kill-switch worker, since the update check will fetch it.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Which caching strategy would you use for HTML, hashed assets, API data, images and POST requests?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I choose by how the content changes and what a stale copy costs.</p>
+<ul>
+  <li><strong>Hashed assets (JS, CSS, fonts):</strong> cache first. The name changes with the content, so a cached copy is never wrong, and it is instant and offline.</li>
+  <li><strong>HTML pages:</strong> network first with a fallback to a cached copy or the offline page. They point to the new hashed files, so they must be current when online.</li>
+  <li><strong>API data that must be current:</strong> network first with a short timeout, falling back to the last copy, and show a "last updated" note.</li>
+  <li><strong>Feeds, avatars, configuration:</strong> stale-while-revalidate. A fast answer matters more than the latest one.</li>
+  <li><strong>Images:</strong> cache first or stale-while-revalidate, with an entry limit and an age limit.</li>
+  <li><strong>POST and other writes:</strong> network only, never cached. Queue them in an outbox when offline.</li>
+  <li><strong>The offline page and shell:</strong> precached, served cache only.</li>
+</ul>
+<p><strong>Rules for all.</strong> Store only successful responses. Do not cache personalised responses without clearing them at logout. Limit cache size. Do not cache <code>206</code> responses.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why not cache first for HTML? (Users would be stuck on old pages pointing to old assets.)</li>
+  <li>How would you handle a very slow network? (Network first with a timeout, so the cache answers when the network is slow, not only when it is down.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. What are the common service worker bugs, and should you use Workbox?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> The common bugs are users stuck on an old version, caches that never shrink, cached errors, and mixed versions after a forced takeover. I use Workbox for production because it handles these patterns, but I know what it does underneath.</p>
+<ul>
+  <li><strong>Stuck on old version:</strong> the worker script or HTML was cached, or the shell is served cache first. Fix with <code>no-cache</code> on the worker and network first for navigations.</li>
+  <li><strong>Growing caches:</strong> no expiry or cleanup. Version the cache names, delete old ones on <code>activate</code>, and limit entries.</li>
+  <li><strong>Cached failures:</strong> storing non-OK or opaque responses. Store only <code>ok</code> responses.</li>
+  <li><strong>Mixed versions:</strong> automatic <code>skipWaiting()</code> under an open page. Update on user approval.</li>
+  <li><strong>Private data:</strong> caching authenticated responses on shared devices. Avoid it, or clear on logout.</li>
+</ul>
+<p><strong>Workbox.</strong> It gives precaching with revisions, routes with strategies, expiration and background sync, so I write less code and avoid the above mistakes. I would hand-write only for a tiny worker or special behaviour.</p>
+<p><strong>Safety net.</strong> Keep a kill-switch worker ready that unregisters itself and clears caches, and test the update path, not only the first install.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you test a service worker? (A real server over localhost, the Application panel, offline mode, and an update test between two builds.)</li>
+  <li>Does a worker help the first visit? (No. It helps later visits and offline use.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 4.11 -->
+<h2 id="s4-apicache">API caching</h2>
+<p class="overview">Most screens show data from an API, and most of the work of keeping them fast and correct is caching that data in the client. This topic covers request deduplication, the model that query libraries use (stale time and garbage-collection time), cache keys and pagination, optimistic updates, invalidation, and, at a high level, the caches behind the API.</p>
+
+<h3 id="s4-api-client">Client-side request caching and deduplication</h3>
+<p>
+  Without a cache, every component that needs the current user, the cart or the product list makes its own request, and navigating back and forth repeats them. Two simple mechanisms fix most of it. A <strong>cache</strong> keeps the result for a while so the next consumer gets it instantly. <strong>Deduplication</strong> shares one <em>in-flight</em> request among consumers that ask at the same moment, by storing the pending promise under the request key (<a class="figref" href="#f4-dedupe"></a>). A page where three components mount together then makes one request, not three.
+</p>
+<figure class="diagram" id="f4-dedupe">
+  <pre class="mermaid">
+sequenceDiagram
+  participant A as Component A
+  participant B as Component B
+  participant Q as Query cache
+  participant S as Server
+  A->>Q: Need todos
+  Q->>S: Request, store the pending promise
+  B->>Q: Need todos
+  Note over Q: Same key in flight, share it
+  S-->>Q: The data
+  Q-->>A: The data
+  Q-->>B: The data
+  </pre>
+  <figcaption>Request deduplication: two consumers of one key share a single in-flight request</figcaption>
+</figure>
+<pre><code class="language-javascript">// The smallest useful version: a map of in-flight promises. A cache of settled values would sit next to it.
+const inflight = new Map();
+function dedupedFetch(key, fn) {
+  if (inflight.has(key)) return inflight.get(key);                 // someone is already asking: share their promise
+  const p = fn().finally(() =&gt; inflight.delete(key));              // forget it when it settles
+  inflight.set(key, p);
+  return p;
+}</code></pre>
+<p>
+  Two cautions. Deduplication must key on <em>everything that changes the answer</em>: the URL, the query parameters, the user and sometimes the headers. And a shared request needs a shared <em>cancellation</em> policy: if one consumer unmounts and aborts the request, the others must not lose it. Libraries handle this with a reference count of observers.
+</p>
+
+<h3 id="s4-query-libs">staleTime, gcTime and the query lifecycle</h3>
+<p>
+  Libraries such as <strong>TanStack Query</strong> (React Query) and <strong>SWR</strong> package these ideas. Each query result is cached under a <strong>key</strong>, and has two clocks (<a class="figref" href="#f4-query-lifecycle"></a>). <strong><code>staleTime</code></strong> is how long a result counts as <em>fresh</em>: within it, a new consumer gets the cached data and nothing is fetched. After it the data is <em>stale</em>: it is still shown at once, and a <strong>background refetch</strong> updates it. <strong><code>gcTime</code></strong> (called <code>cacheTime</code> before version 5) is how long the result is kept after <em>no component uses it</em>: then it is garbage collected and the next consumer starts with a loading state. The defaults are a stale time of 0 and a garbage-collection time of 5 minutes (VERIFY for your version), which means "always show cached data, always refresh it".
+</p>
+<figure class="diagram" id="f4-query-lifecycle">
+  <pre class="mermaid">
+stateDiagram-v2
+  [*] --> Fetching : first consumer mounts
+  Fetching --> Fresh : data arrives
+  Fresh --> Stale : staleTime passes or invalidate
+  Stale --> Fetching : refetch on mount, focus or reconnect
+  Fresh --> Inactive : last consumer unmounts
+  Stale --> Inactive : last consumer unmounts
+  Inactive --> Fresh : a consumer mounts, still fresh
+  Inactive --> Collected : gcTime passes
+  Collected --> [*] : entry removed
+  </pre>
+  <figcaption>The life of a cached query: fresh, stale, inactive and garbage collected</figcaption>
+  <p class="credit">Concept: the query lifecycle described in the TanStack Query documentation ("Caching Examples" and "Important Defaults"). Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The script builds this model in about forty lines: shared in-flight requests, <code>staleTime</code> of 100 ms and <code>gcTime</code> of 300 ms. <a class="figref" href="#f4-query-results"></a> shows the run. Three components mounted together and made one request. A remount inside the stale time made none. A remount after it showed the old data at once and started one background request. An invalidation did the same. After the garbage-collection time with no users the entry was gone, and the next mount was a full load again.
+</p>
+<figure class="diagram" id="f4-query-results">
+  <table class="stack">
+    <thead><tr><th>Event</th><th>What the consumer got</th><th>New requests</th></tr></thead>
+    <tbody>
+      <tr><td>Three components mount together</td><td>Loaded, shared promise</td><td>1</td></tr>
+      <tr><td>Remount inside <code>staleTime</code></td><td>Fresh data</td><td>0</td></tr>
+      <tr><td>Remount after <code>staleTime</code></td><td>Stale data at once, refreshing in the background</td><td>1</td></tr>
+      <tr><td>After a mutation, <code>invalidate</code></td><td>Stale data at once, refreshing in the background</td><td>1</td></tr>
+      <tr><td>Remount after <code>gcTime</code> with no users</td><td>Loading state, then data</td><td>1</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Measured behaviour of the query cache demo: 4 requests for 8 uses of the data</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/query-cache.js"></code></pre>
+<p>
+  <a class="figref" href="#f4-query-options"></a> lists the options you tune, with the SWR counterparts. Choose <code>staleTime</code> per kind of data: seconds or zero for volatile data, minutes for a catalogue, <code>Infinity</code> for reference data that never changes. Note that <strong>stale time is not a cache lifetime</strong>: with the default of zero the cached copy is still used instantly, it is just always re-checked.
+</p>
+<figure class="diagram" id="f4-query-options">
+  <table class="stack">
+    <thead><tr><th>Behaviour</th><th>TanStack Query</th><th>SWR</th></tr></thead>
+    <tbody>
+      <tr><td>How long data is fresh</td><td><code>staleTime</code></td><td>No direct setting. <code>dedupingInterval</code> limits repeated requests</td></tr>
+      <tr><td>How long unused data is kept</td><td><code>gcTime</code></td><td>Cache provider decides</td></tr>
+      <tr><td>Refetch when the window regains focus</td><td><code>refetchOnWindowFocus</code></td><td><code>revalidateOnFocus</code></td></tr>
+      <tr><td>Refetch when the network returns</td><td><code>refetchOnReconnect</code></td><td><code>revalidateOnReconnect</code></td></tr>
+      <tr><td>Poll</td><td><code>refetchInterval</code></td><td><code>refreshInterval</code></td></tr>
+      <tr><td>Retry on error</td><td><code>retry</code>, <code>retryDelay</code></td><td><code>errorRetryCount</code>, <code>errorRetryInterval</code></td></tr>
+      <tr><td>Mark data out of date</td><td><code>invalidateQueries</code></td><td><code>mutate(key)</code></td></tr>
+      <tr><td>Show something while loading</td><td><code>placeholderData</code>, <code>initialData</code></td><td><code>fallbackData</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>The main options of TanStack Query and their SWR equivalents (VERIFY names against your version)</figcaption>
+</figure>
+
+<h3 id="s4-keys-pagination">Cache keys and pagination</h3>
+<p>
+  The <strong>key</strong> is the identity of a cached result, so getting it right is most of the design. A good key lists every input that changes the answer, in a stable form: <code>['todos', { status: 'open', page: 2 }]</code>. The same inputs in a different property order must give the same key, and invalidating by a <em>prefix</em> (<code>['todos']</code>) must clear every variation. The script does both: hashing sorts object properties, and a prefix invalidation removed all <code>todos</code> keys and left the <code>user</code> key.
+</p>
+<figure class="diagram" id="f4-keys">
+  <pre class="mermaid">
+flowchart TB
+  A["Key: todos"] -->|"prefix"| B["todos, list, status open, page 1"]
+  A -->|"prefix"| C["todos, list, status open, page 2"]
+  A -->|"prefix"| D["todos, detail, 7"]
+  E["Key: user, 1"] -->|"separate"| F["Untouched when todos is invalidated"]
+  </pre>
+  <figcaption>A key hierarchy: invalidating a prefix clears every list and detail under it</figcaption>
+</figure>
+<p>
+  <strong>Pagination</strong> adds a second question: how does each page relate to the data when it changes? With <strong>offset pagination</strong> ("items 5 to 9") a page is a position in a moving list. If a new item is added after you loaded page 1, page 2 now starts one item earlier, so the last item of page 1 appears again. In the script, item 8 appeared on both pages. With <strong>cursor pagination</strong> ("items after id 8") the next page continues from the last item you have, so there is no duplicate or gap. Use cursors for feeds and infinite scroll, and offsets only when jumping to page N is a requirement and the data changes slowly. Infinite queries store all the pages under one key, and invalidating them refetches every page, so cap how many pages are kept.
+</p>
+<figure class="diagram" id="f4-pagination">
+  <table class="stack">
+    <thead><tr><th></th><th>Offset or page number</th><th>Cursor (keyset)</th></tr></thead>
+    <tbody>
+      <tr><td>Request</td><td><code>?page=2&amp;size=5</code></td><td><code>?after=8&amp;size=5</code></td></tr>
+      <tr><td>Jump to a page</td><td>Yes</td><td>No, only next and previous</td></tr>
+      <tr><td>New items arrive</td><td>Duplicates or gaps</td><td>Stable</td></tr>
+      <tr><td>Server cost on deep pages</td><td>Grows (the database skips rows)</td><td>Constant with an index</td></tr>
+      <tr><td>Cache key</td><td>Includes the page</td><td>Includes the cursor, or one infinite key</td></tr>
+      <tr><td>Best for</td><td>Admin tables, search with page numbers</td><td>Feeds, chats, infinite scroll</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Offset and cursor pagination compared</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/cache-keys.js"></code></pre>
+
+<h3 id="s4-optimistic">Optimistic updates</h3>
+<p>
+  An <strong>optimistic update</strong> shows the result of an action <em>before</em> the server confirms it, because most requests succeed and a user waiting for a spinner after every click feels the app is slow. The steps (<a class="figref" href="#f4-optimistic-seq"></a>): remember the current state, apply the change to the cache and the screen at once, send the request, and then either replace the temporary record with the server's version, or <strong>roll back</strong> to the remembered state and tell the user. The script adds a todo twice: the first succeeds and its temporary entry is replaced by the saved one, and in the second the server fails, and the list returns to its previous contents.
+</p>
+<figure class="diagram" id="f4-optimistic-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant U as User
+  participant C as Client cache
+  participant S as Server
+  U->>C: Add a todo
+  C->>C: Save a snapshot, show the todo as pending
+  C->>S: POST the todo
+  S-->>C: Failure or success
+  Note over C: Success: swap in the saved record. Failure: restore the snapshot and show an error
+  C-->>U: Final state
+  </pre>
+  <figcaption>An optimistic update: show first, confirm or roll back after</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/optimistic-update.js"></code></pre>
+<p>
+  The same logic with a query library is the <code>onMutate</code>, <code>onError</code> and <code>onSettled</code> triple. <code>onMutate</code> cancels in-flight fetches (so they cannot overwrite the optimistic value), takes the snapshot and writes the optimistic state. <code>onError</code> restores it. <code>onSettled</code> invalidates the affected queries, so the cache ends up matching the server whatever happened.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/react-query-example.jsx"></code></pre>
+<p>
+  Use optimistic updates for actions that nearly always succeed and are easy to undo (likes, toggles, adding a list item). Avoid them where failure is common or costly (payments, anything with server-side rules that the client cannot predict): show progress and wait. Whatever you choose, handle the failure visibly, give the temporary record a client id (<code>tmp-...</code>), make the request idempotent, and expect two quick changes to the same record to overlap.
+</p>
+
+<h3 id="s4-invalidate">Invalidating the cache after changes</h3>
+<p>
+  After a mutation, the cached lists and details that show the changed data are wrong. <a class="figref" href="#f4-invalidate-table"></a> lists the ways to fix that, from simple to precise. The common answer is to <strong>invalidate</strong>: mark the related queries stale, so the active ones refetch now and the rest refetch when next used. It costs a request but cannot be wrong. The faster answer is to <strong>write the response into the cache</strong> (the server returns the updated record, you set it under its key). The most precise is to receive <strong>pushed events</strong> from the server and apply them to the cache.
+</p>
+<figure class="diagram" id="f4-invalidate-table">
+  <table class="stack">
+    <thead><tr><th>Approach</th><th>How</th><th>Strength</th><th>Weakness</th></tr></thead>
+    <tbody>
+      <tr><td>Invalidate by key prefix</td><td>Mark every query under <code>['todos']</code> stale</td><td>Simple and correct</td><td>Extra requests, and a flash if the layout depends on the data</td></tr>
+      <tr><td>Set data from the mutation response</td><td>Write the returned record into the cache</td><td>No extra request, instant</td><td>You must update every list that contains it</td></tr>
+      <tr><td>Optimistic update</td><td>Write before the response, roll back on failure</td><td>Feels instant</td><td>Rollback logic, overlapping changes</td></tr>
+      <tr><td>Refetch on focus or reconnect</td><td>Library option</td><td>Catches changes made elsewhere</td><td>Extra traffic on busy screens</td></tr>
+      <tr><td>Polling</td><td>Refetch on an interval</td><td>Easy</td><td>Wasteful, with a delay of up to the interval</td></tr>
+      <tr><td>Push (WebSocket, SSE)</td><td>The server sends change events, the client updates or invalidates</td><td>Fresh with no polling</td><td>A connection and an event design to maintain (Chapter 1)</td></tr>
+      <tr><td>Short stale time</td><td>Rely on frequent refetch</td><td>No explicit code</td><td>Wrong between refetches</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Ways to bring the client cache up to date after data changes</figcaption>
+</figure>
+<p>
+  Design for the <strong>shared entity</strong> problem: the same record in many cached results. If the app has a "likes" count on a feed query, a post query and a profile query, a like must update or invalidate all three. A key hierarchy with a common prefix, or a normalized store for shared entities (<a class="secref" href="#s4-normalization"></a>), keeps this manageable. Add logout to the list: when the user logs out, <strong>clear the whole cache</strong>, or the next user may briefly see the previous user's data.
+</p>
+
+<h3 id="s4-server-cache">Server-side, API gateway and Redis caching at a high level</h3>
+<p>
+  Behind the browser, more caches protect the database and speed up the answer (<a class="figref" href="#f4-server-caches"></a>). A frontend developer should know that they exist and what they imply for freshness. A <strong>CDN or API gateway</strong> can cache responses for shared, public GET endpoints, using the headers from <a class="secref" href="#s4-http-cdn"></a>. The <strong>application</strong> often keeps a cache in <strong>Redis</strong> or Memcached: a fast in-memory key-value store used for query results, rendered fragments and sessions, with a TTL and with deletes on write (the cache-aside pattern from <a class="secref" href="#s4-write-patterns"></a>). The <strong>database</strong> has its own buffer cache and sometimes a query cache. Each layer can add a delay before a change appears.
+</p>
+<figure class="diagram" id="f4-server-caches">
+  <pre class="mermaid">
+flowchart TB
+  C["Client"] -->|"GET"| G{"Gateway or CDN cache"}
+  G -->|"miss"| A["Application server"]
+  A -->|"look up"| R{"Redis"}
+  R -->|"miss"| D["Database"]
+  D -->|"result"| R
+  R -->|"result, with TTL"| A
+  A -->|"response, with Cache-Control"| G
+  </pre>
+  <figcaption>Caches behind the API: gateway, application cache in Redis, then the database</figcaption>
+</figure>
+<p>
+  What this means for the client. <strong>Ask how fresh each endpoint is:</strong> an endpoint backed by a 5-minute Redis TTL cannot show a change sooner, so a client that refetches every 5 seconds only wastes requests. <strong>Use GET for cacheable reads,</strong> because gateways and CDNs rarely cache POST, which is why GraphQL deployments often use persisted queries over GET for public data. <strong>Expect a read after a write to be old</strong> if replicas or caches are involved, and use the write response. <strong>Send the right keys:</strong> a request that varies by a header or a parameter needs that in the cache key. <strong>Never cache personal data in a shared layer.</strong> And pay attention to <strong>stampedes</strong>: when a popular key expires, thousands of requests miss together, so servers use locking, request collapsing, jittered TTLs and background refresh, and clients should add retry backoff with jitter so a recovering server is not flooded.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Explain staleTime and gcTime in React Query, and how it avoids duplicate requests.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> <code>staleTime</code> is how long a cached result counts as fresh and needs no refetch. <code>gcTime</code> (formerly <code>cacheTime</code>) is how long a result stays in memory after no component uses it. Requests for the same key share one in-flight promise.</p>
+<ul>
+  <li><strong>Fresh:</strong> within <code>staleTime</code>, a new consumer gets the data and nothing is fetched.</li>
+  <li><strong>Stale:</strong> after it, the cached data is still shown at once, and a background refetch runs when something triggers it (mount, window focus, reconnect, invalidation).</li>
+  <li><strong>Inactive and collected:</strong> when the last consumer unmounts, the clock for <code>gcTime</code> starts. After it the entry is removed, and the next consumer sees a loading state.</li>
+  <li><strong>Defaults:</strong> <code>staleTime</code> 0 and <code>gcTime</code> 5 minutes (VERIFY for your version), so data is always shown from cache and always rechecked.</li>
+  <li><strong>Deduplication:</strong> the query key identifies the data, and a second request for a key already in flight attaches to the same promise.</li>
+</ul>
+<p><strong>Evidence.</strong> In my model of it, three components mounting together made one request. A remount inside the stale time made none. A remount after it served old data immediately and made one background request. Eight uses of the data cost four requests.</p>
+<p><strong>Tuning.</strong> Short <code>staleTime</code> for volatile data, minutes for catalogues, <code>Infinity</code> for reference data.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is <code>staleTime: 0</code> "no cache"? (No. The cached value is still shown instantly. It is only always refetched.)</li>
+  <li>How do you share a cache between pages? (Use one client at the top and the same keys.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do optimistic updates work, and what can go wrong?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Update the cache and the screen immediately, send the request, and on success reconcile with the server's answer, or on failure roll back. They make an app feel instant when requests usually succeed.</p>
+<ol>
+  <li><strong>Cancel</strong> in-flight fetches for the affected keys, so a late response cannot overwrite the optimistic value.</li>
+  <li><strong>Snapshot</strong> the current cache entry.</li>
+  <li><strong>Write</strong> the optimistic value, marked pending, with a temporary client id.</li>
+  <li><strong>Send</strong> the mutation with an idempotency key.</li>
+  <li><strong>On error</strong> restore the snapshot and tell the user.</li>
+  <li><strong>On settle</strong> invalidate the related queries so the cache matches the server.</li>
+</ol>
+<p><strong>What goes wrong.</strong> Two quick actions on the same record overlap, so the rollback of one erases the other. A fetch finishes between the optimistic write and the response and overwrites it. The temporary id is never replaced. The failure is silent. The rule hidden on the server (a stock check) makes failure common. In my demo the first add was confirmed and its temporary item replaced, and the failed one was rolled back.</p>
+<p><strong>When not to.</strong> Payments, irreversible actions and anything where the server often rejects the change.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you handle two overlapping mutations? (Queue them per record, or roll back to a version that includes the other.)</li>
+  <li>How would a like button avoid a double count? (The server uses a set of user ids, and the client sends an idempotent request.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. Design the API caching for a dashboard with a list, a detail view and live updates.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A query cache with a clear key hierarchy, a stale time per data type, invalidation on mutation, and push updates for the live parts.</p>
+<ul>
+  <li><strong>Keys:</strong> <code>['orders', 'list', filters]</code> and <code>['orders', 'detail', id]</code>, so a prefix invalidates both kinds.</li>
+  <li><strong>Stale time:</strong> a few seconds for the live list, minutes for slow reference data such as users and categories, <code>Infinity</code> for constants.</li>
+  <li><strong>List to detail:</strong> seed the detail view from the list row with <code>placeholderData</code>, so it opens at once and then refreshes.</li>
+  <li><strong>Pagination:</strong> cursor based for a changing list. Cap the number of pages kept.</li>
+  <li><strong>Mutations:</strong> write the response into the detail key and invalidate the list prefix. Use an optimistic update for simple toggles.</li>
+  <li><strong>Live data:</strong> a WebSocket or SSE pushes change events, and the handler updates the entry with <code>setQueryData</code> or invalidates it.</li>
+  <li><strong>HTTP layer:</strong> <code>ETag</code> on endpoints so refetches are cheap <code>304</code> responses. A CDN for shared reads. <code>private</code> for personal data.</li>
+  <li><strong>Hygiene:</strong> clear the cache on logout, retry with backoff and jitter, and cancel requests on unmount.</li>
+</ul>
+<p><strong>Trade-offs.</strong> A short stale time costs more requests, a long one risks old data, and push needs a connection and an event contract.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you avoid refetching everything after one edit? (Update the one entry from the response, and invalidate only what is affected.)</li>
+  <li>What if live updates and refetches conflict? (Version the records and ignore older data.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 4.12 -->
+<h2 id="s4-state">State management</h2>
+<p class="overview">State management decides where each piece of UI data lives while the app runs, who may change it, and how changes reach the screen. It is the in-memory end of the caching stack. This topic separates the kinds of state, explains unidirectional data flow and the main store styles, then covers context and services, derived state, persistence, and how server state differs from client state. Library-specific depth comes in a later chapter.</p>
+
+<h3 id="s4-state-kinds">Local, global, server and URL state</h3>
+<p>
+  "State" is four different things, and most state management trouble comes from using one tool for all of them. <strong>Local state</strong> belongs to one component: an open dropdown, the text in an input. <strong>Global client state</strong> is shared by distant parts of the UI and exists only in the browser: the theme, the signed-in user's display settings, a shopping cart before checkout. <strong>Server state</strong> is data that lives on a server and is <em>borrowed</em> by the UI: a list of orders, a profile. It is asynchronous, shared with other users, and can go stale at any moment. <strong>URL state</strong> is the part of the state that should survive a refresh and be shareable: the search text, filters, sort order, current page, selected tab. <a class="figref" href="#f4-state-kinds"></a> compares them.
+</p>
+<figure class="diagram" id="f4-state-kinds">
+  <table class="stack">
+    <thead><tr><th>Kind</th><th>Example</th><th>Owner</th><th>Typical tool</th><th>Survives reload?</th></tr></thead>
+    <tbody>
+      <tr><td>Local</td><td>Dropdown open, input text, hover</td><td>One component</td><td><code>useState</code>, a component field, a signal</td><td>No</td></tr>
+      <tr><td>Global client</td><td>Theme, cart, wizard progress, auth status</td><td>The app</td><td>Context or service, Redux, Zustand, NgRx, signals store</td><td>Only if persisted</td></tr>
+      <tr><td>Server</td><td>Orders, products, profile, feed</td><td>The server (you hold a copy)</td><td>TanStack Query, SWR, Apollo, RTK Query, Angular HTTP with a cache</td><td>Refetched or cached</td></tr>
+      <tr><td>URL</td><td>Search text, filters, page, tab, selected id</td><td>The address bar</td><td>Router query and path parameters</td><td>Yes, and shareable</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The four kinds of state, their owner and the usual tool for each</figcaption>
+</figure>
+<p>
+  URL state is the most under-used. Putting the filters in the URL gives refresh, the back button, deep links and shareable pages without any storage code, and it makes the state visible to analytics and to support staff. The rule: <em>if a user would want to send this screen to someone, it belongs in the URL.</em> Because URLs are user input, parse them defensively and fall back to defaults. The script converts state to a URL and back, leaves defaults out so URLs stay short, and survives a hostile URL (<code>?page=-4&amp;sort=&lt;script&gt;</code>) by returning defaults.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/url-state.js"></code></pre>
+<p>
+  Start every piece of state at the <strong>lowest level that works</strong>: local first, then lifted to a common parent, then global only when distant components truly need it. Moving state up costs complexity, and moving it down later is rarely done. Most apps that "need Redux" actually need a query library for server data and a few local states.
+</p>
+
+<h3 id="s4-state-flow">Unidirectional data flow and the main store styles</h3>
+<p>
+  A <strong>store</strong> holds shared state in one place, and changes follow one direction: the view <em>dispatches an action</em> (a plain description of what happened), a <strong>reducer</strong> (a pure function) computes the new state from the old state and the action, the store saves it and notifies subscribers, and the view re-renders from the new state (<a class="figref" href="#f4-flow"></a>). Nothing changes the state any other way. That makes every change traceable, which is what gives tools like time-travel debugging, logging and easy tests (a reducer is just input and output).
+</p>
+<figure class="diagram" id="f4-flow">
+  <pre class="mermaid">
+flowchart LR
+  V["View"] -->|"dispatches an action"| R["Reducer"]
+  R -->|"returns new state"| S["Store"]
+  S -->|"notifies subscribers"| V
+  E["Effect or request"] -->|"dispatches the result"| R
+  </pre>
+  <figcaption>Unidirectional data flow: action, reducer, store, view, and back</figcaption>
+  <p class="credit">Concept: the one-way data flow described in the Redux documentation ("Redux Fundamentals" and the data flow diagram). Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The main styles differ in how much ceremony they ask for. <a class="figref" href="#f4-stores"></a> compares them. <strong>Redux</strong> (now written with Redux Toolkit) and <strong>NgRx</strong> in Angular follow the action and reducer model strictly, with middleware or effects for asynchronous work. <strong>Zustand</strong> and similar libraries give a store you read and write with plain functions, with less ceremony. <strong>Signals</strong> (Angular, Solid, Vue refs) keep fine-grained reactive values, and a service that holds signals acts as a small store. The file below shows the same four ideas in React: local state, URL state, a persisted Zustand store with a migration, and a Redux Toolkit slice with a memoized selector. The Angular version is in the context subtopic.
+</p>
+<figure class="diagram" id="f4-stores">
+  <table class="stack">
+    <thead><tr><th>Style</th><th>Model</th><th>Strength</th><th>Cost</th><th>Fits</th></tr></thead>
+    <tbody>
+      <tr><td>Redux Toolkit</td><td>Actions, reducers, one store</td><td>Traceable, devtools, a large ecosystem</td><td>Boilerplate, concepts to learn</td><td>Large React apps with complex shared state</td></tr>
+      <tr><td>NgRx (Store, Effects, Entity)</td><td>The same model for Angular with RxJS</td><td>Strict structure for big teams</td><td>The most ceremony</td><td>Large Angular apps</td></tr>
+      <tr><td>Zustand and similar</td><td>A store object with functions</td><td>Tiny, direct, selective subscriptions</td><td>Less enforced structure</td><td>Small to medium apps</td></tr>
+      <tr><td>Signals store or service</td><td>Reactive values and computed values</td><td>Fine-grained updates, simple</td><td>Own the conventions</td><td>Angular, Solid, Vue</td></tr>
+      <tr><td>Context and services</td><td>Dependency injection of a shared object</td><td>Built in, no library</td><td>Re-renders or wiring at scale</td><td>Low-frequency values, simple sharing</td></tr>
+      <tr><td>Atoms (Jotai, Recoil)</td><td>Small pieces that depend on each other</td><td>Fine-grained, derived values are natural</td><td>Many small pieces to track</td><td>Complex derived state in React</td></tr>
+    </tbody>
+  </table>
+  <figcaption>State management styles compared</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/state-examples.jsx"></code></pre>
+
+<h3 id="s4-context">Context and services: simple sharing, and its limits</h3>
+<p>
+  Before adding a store, check whether the language already gives enough. In React, <strong>Context</strong> passes a value to any descendant without threading props through every level. In Angular, a <strong>service</strong> provided in the root injector is a shared singleton, and with signals it becomes a small reactive store (the file below). Both are right for values that <em>change rarely</em>: the theme, the current user, the locale, feature flags.
+</p>
+<p>
+  The limit is update cost. In React, every component that reads a Context re-renders when its value changes, even if it uses only one field, so a Context holding frequently changing data (a cart with a quantity input, a live feed) causes wide re-renders. The remedies are to split contexts by update rate, to keep the value stable with memoization, or to move that state to a store with selective subscriptions. <a class="figref" href="#f4-context-vs-store"></a> sums up the choice. The Angular service below shows the one-way pattern with signals: components read the read-only signal and call methods to change it, a <code>computed</code> value is derived state, and an <code>effect</code> persists changes.
+</p>
+<figure class="diagram" id="f4-context-vs-store">
+  <table class="stack">
+    <thead><tr><th></th><th>Context or service</th><th>Store with selectors</th></tr></thead>
+    <tbody>
+      <tr><td>Best for</td><td>Rarely changing values, dependency injection</td><td>Frequently changing shared state</td></tr>
+      <tr><td>Update granularity (React)</td><td>All consumers re-render</td><td>Only components whose selected value changed</td></tr>
+      <tr><td>Setup</td><td>None</td><td>A library and conventions</td></tr>
+      <tr><td>Devtools and history</td><td>No</td><td>Yes in Redux, NgRx</td></tr>
+      <tr><td>Testing</td><td>Provide a fake value</td><td>Test the reducer and the selectors on their own</td></tr>
+    </tbody>
+  </table>
+  <figcaption>When Context or a service is enough and when a store earns its place</figcaption>
+</figure>
+<pre><code class="language-typescript" data-src="04-database-caching/signal-store.ts"></code></pre>
+
+<h3 id="s4-selectors">Derived state and selectors</h3>
+<p>
+  <strong>Derived state</strong> is anything you can compute from other state: the visible todos from the list and the filter, a cart total from the items, the count of unread messages. The rule is <strong>do not store it, compute it</strong>. A stored copy can disagree with its source, and keeping the two in step is a bug factory. A <strong>selector</strong> is a function from the state to the derived value, and a <strong>memoized selector</strong> recomputes only when its inputs change (compared by reference), and otherwise returns the previous result (<a class="figref" href="#f4-selector-flow"></a>). That keeps the same object identity, so components that receive it do not re-render for nothing.
+</p>
+<figure class="diagram" id="f4-selector-flow">
+  <pre class="mermaid">
+flowchart LR
+  S["State: todos and filter"] -->|"inputs"| M{"Inputs changed since last call?"}
+  M -->|"no"| P["Return the previous result"]
+  M -->|"yes"| C["Recompute the visible todos"]
+  C -->|"remember the result"| P
+  P -->|"same reference"| V["Component skips re-render"]
+  </pre>
+  <figcaption>A memoized selector: recompute only when its inputs changed</figcaption>
+</figure>
+<p>
+  The script builds a store of about twenty lines and a memoized selector. Six actions were dispatched. Two did nothing (an unknown action, and one the reducer did not handle) and returned the same state, so subscribers were notified four times, not six. The filter ran four times, once per real change, and the extra read at the end reused the cached result. It also shows the rules of a reducer: <strong>pure</strong> (no random numbers, no time, no requests), <strong>immutable</strong> (return new objects, never change the old one, which is how "did it change?" becomes a cheap reference check), and returning the <em>same</em> state for an unknown action.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/store.js"></code></pre>
+<p>
+  Practical cautions. A selector that returns a <em>new</em> array or object every time (a plain <code>.filter()</code> without memoization) makes every subscriber re-render on every change. Keep selectors next to the state they read, so a change in shape touches one place. Compute expensive derived values in selectors and not in render. And if a derived value is needed by the server or other tabs, it is not derived state any more: it is data that must be stored.
+</p>
+
+<h3 id="s4-persist">Persisting state and rehydration</h3>
+<p>
+  Some client state should survive a reload: the cart, a draft, the theme, the filter the user chose. <strong>Persistence</strong> writes selected state to storage as it changes, and <strong>rehydration</strong> reads it back at start-up (<a class="figref" href="#f4-persist-flow"></a>). Choose the store by the rules of <a class="secref" href="#s4-where"></a>: <code>localStorage</code> for small values, IndexedDB for large ones, and the URL for shareable state. Never persist secrets or server data that you can refetch.
+</p>
+<figure class="diagram" id="f4-persist-flow">
+  <pre class="mermaid">
+sequenceDiagram
+  participant A as App start
+  participant S as Storage
+  participant T as Store
+  A->>S: Read the saved value
+  S-->>A: JSON string or nothing
+  A->>A: Parse, check the version, migrate
+  A->>T: Hydrate the store with defaults plus saved
+  T-->>A: Render with restored state
+  T->>S: On change, write the allowed keys, debounced
+  </pre>
+  <figcaption>Persisting and rehydrating state: read, validate, migrate, hydrate, then write on change</figcaption>
+</figure>
+<p>
+  The script handles the cases that break real apps. <strong>Old data from a previous release</strong>: it carries a version number, and migrations run in order (the v1 boolean <code>dark</code> became the v2 field <code>theme</code>). <strong>Damaged data</strong> (a truncated write) must not stop the app starting, so parsing is wrapped and falls back to defaults. <strong>New fields</strong> get their defaults by merging saved state over the defaults. <strong>An allowlist</strong> decides what is saved, so the session token never reaches storage. Other points: write at most every few hundred milliseconds, because storage is synchronous (<a class="secref" href="#s4-ls-limits"></a>); with server rendering, the server cannot read <code>localStorage</code>, so hydrating from it after the first render avoids a mismatch with the server's HTML but allows a visible flash, and a cookie is the usual fix for something like the theme; and clear persisted state at logout.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/persist-store.js"></code></pre>
+
+<h3 id="s4-state-cache">Server state versus client state</h3>
+<p>
+  The most useful idea in modern frontend state is that <strong>server state is a cache</strong>, not application state. You do not own it. The server does. Your copy is a snapshot that can be stale, shared with other users who change it, partially loaded, and refetched. It needs loading and error states, deduplication, retries, invalidation, background refresh and pagination, which are exactly the jobs of a cache. Client state has none of these: you own it, it is synchronous, and nobody else changes it. <a class="figref" href="#f4-server-vs-client"></a> sets out the difference.
+</p>
+<figure class="diagram" id="f4-server-vs-client">
+  <table class="stack">
+    <thead><tr><th></th><th>Server state</th><th>Client state</th></tr></thead>
+    <tbody>
+      <tr><td>Owner</td><td>The server, shared with others</td><td>This browser tab</td></tr>
+      <tr><td>Access</td><td>Asynchronous: loading, error, success</td><td>Synchronous</td></tr>
+      <tr><td>Can become out of date?</td><td>Yes, without you knowing</td><td>No</td></tr>
+      <tr><td>Needs</td><td>Caching, deduplication, retries, invalidation, refetch</td><td>Updates and derived values</td></tr>
+      <tr><td>Best tool</td><td>A query library (TanStack Query, SWR, Apollo, RTK Query)</td><td>Local state, a store, context</td></tr>
+      <tr><td>Example</td><td>Orders, profile, feed</td><td>Open modal, selected tab, draft text</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Server state and client state have different properties and need different tools</figcaption>
+</figure>
+<p>
+  The common mistake is to copy API responses into a global store, by hand, in a <code>fetch</code> thunk with <code>loading</code>, <code>error</code> and <code>data</code> fields, and then re-implement caching, refetching and invalidation badly. It duplicates the data (the query library would hold it too), and creates two sources of truth. The better split: <strong>a query library owns server state, and a small store or local state owns the rest.</strong> If a component needs both, it reads from each. When a client edit must become server data, it goes through a mutation, and the cache is updated or invalidated afterwards (<a class="secref" href="#s4-optimistic"></a>).
+</p>
+
+<h3 id="s4-state-choose">How to choose</h3>
+<p>
+  Ask where each piece of state comes from and who needs it, in the order of <a class="figref" href="#f4-state-decision"></a>. Then keep the answer simple: most apps use local state for most things, a query library for server data, the URL for filters, and a very small global store for what remains.
+</p>
+<figure class="diagram" id="f4-state-decision">
+  <pre class="mermaid">
+flowchart TB
+  A["A piece of state"] -->|"first"| B{"Does it come from the server?"}
+  B -->|"yes"| C["Query library, a cache"]
+  B -->|"no"| D{"Should it be shareable or survive refresh?"}
+  D -->|"yes"| E["URL state"]
+  D -->|"no"| F{"Used by one component?"}
+  F -->|"yes"| G["Local state"]
+  F -->|"no"| H{"Changes often, many readers?"}
+  H -->|"no"| I["Context or service"]
+  H -->|"yes"| J["Store with selectors"]
+  </pre>
+  <figcaption>Choosing where a piece of state should live</figcaption>
+</figure>
+<p>
+  Review the choice when something hurts. Props passed through five levels: lift or inject. A context that re-renders too much: split it or use a store. Two screens that disagree: the data is duplicated, so normalize or share one query key. State that is lost on reload: persist it, or put it in the URL. Do not start from the heaviest tool, because the cost of unnecessary structure lasts for the life of the codebase.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What kinds of state does a frontend app have, and how do you decide where each lives?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Four kinds: local, global client, server and URL state. I place each at the lowest level and with the simplest tool that works, and I treat server data as a cache.</p>
+<ul>
+  <li><strong>Local:</strong> one component's concern, such as an open menu or an input value. Component state.</li>
+  <li><strong>Global client:</strong> shared across distant parts and owned by the browser, such as theme or cart before checkout. Context or a service if it changes rarely, a store with selectors if it changes often.</li>
+  <li><strong>Server:</strong> a borrowed snapshot that can go stale. A query library with keys, stale time and invalidation.</li>
+  <li><strong>URL:</strong> filters, sort, page and selected tab, so refresh, back and sharing work.</li>
+</ul>
+<p><strong>How I decide.</strong> Does it come from the server? Cache. Should a user be able to share it or keep it across refresh? URL. Used by one component? Local. Used widely and rarely changing? Context. Used widely and often changing? A store.</p>
+<p><strong>Common mistake.</strong> Putting everything in one global store, including API data. That creates two copies of server data and a lot of hand-written loading and caching code.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>When do you lift state up? (When two siblings need it. Go further only when passing it down becomes painful.)</li>
+  <li>Why put filters in the URL? (Refresh, back, deep links and sharing come free.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Explain unidirectional data flow, reducers and selectors.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> State changes follow one path: the view dispatches an action, a pure reducer computes the next state, the store saves it and notifies subscribers, and the view re-renders. Selectors read derived values from the state.</p>
+<ul>
+  <li><strong>Action:</strong> a plain object describing what happened, such as <code>{ type: 'todo/toggled', id: 1 }</code>.</li>
+  <li><strong>Reducer:</strong> a pure function <code>(state, action) =&gt; newState</code>. No side effects, no mutation, and it returns the same state for an unknown action.</li>
+  <li><strong>Why immutability:</strong> a change is detected with a cheap reference comparison, and history, undo and debugging become possible.</li>
+  <li><strong>Selectors:</strong> functions that derive values from the state. Memoized ones recompute only when their inputs change, so the same object comes back and components do not re-render needlessly.</li>
+  <li><strong>Side effects:</strong> requests and timers live outside the reducer (thunks, effects, sagas, or a query library) and dispatch the result.</li>
+</ul>
+<p><strong>Benefit and cost.</strong> Every change is traceable and testable, at the price of ceremony. In my script, six actions caused four notifications because two changed nothing, and the filter ran four times, once for each real change.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why must reducers be pure? (So the same input always gives the same output, which makes replay, tests and debugging reliable.)</li>
+  <li>How is NgRx different from Redux? (Same model, with RxJS effects and Angular dependency injection.)</li>
+  <li>Why not store derived data? (It can disagree with its source and must be kept in step.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. Why use React Query or SWR instead of keeping API data in Redux, and how do you persist client state?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> API data is server state: a borrowed copy that goes stale and needs caching, deduplication, retries and invalidation. Query libraries provide those, so putting API data in Redux means rewriting them by hand and keeping two copies.</p>
+<ul>
+  <li><strong>What the library gives:</strong> a cache by key, shared in-flight requests, stale and garbage-collection times, background refetch on focus and reconnect, retries, pagination helpers, and mutation helpers.</li>
+  <li><strong>The split I use:</strong> a query library for server state, local state for most UI, the URL for filters, and a small store for the few global client values.</li>
+  <li><strong>When Redux still fits:</strong> complex client-side workflows, many interacting features, or a need for strict history. RTK Query brings the cache idea into Redux.</li>
+</ul>
+<p><strong>Persisting client state.</strong> Pick the store by size (<code>localStorage</code> for small values, IndexedDB for large), save an allowlist of keys with a version number, debounce writes, migrate old versions on load, handle corrupt data by falling back to defaults, never persist secrets or refetchable server data, and clear it on logout. In my demo, v1 data was migrated to v2, damaged JSON fell back to defaults, and the token was never saved.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you avoid a theme flash with server rendering? (Store the theme in a cookie so the server can render it.)</li>
+  <li>Can a query cache be persisted? (Yes, with a persister to IndexedDB, with a maximum age and a version "buster", VERIFY.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 4.13 -->
+<h2 id="s4-interview">Database and caching in the system design interview</h2>
+<p class="overview">In the interview, storage and caching are not a list of facts. They are a set of choices that you explain per piece of data. This topic gives a method to follow, then applies it to two typical prompts, a feed and a chat app, and ends with a one-page checklist.</p>
+
+<h3 id="s4-int-framework">A framework for storage and caching answers</h3>
+<p>
+  Interviewers listen for a structure. State the data first, then place each item, then say how it stays correct and what happens when things go wrong. <a class="figref" href="#f4-int-steps"></a> gives seven steps that work for any prompt. The worksheet in <a class="figref" href="#f4-worksheet"></a> shows how to apply them to each piece of data in a few words.
+</p>
+<figure class="diagram" id="f4-int-steps">
+  <pre class="mermaid">
+flowchart TB
+  A["1 List the data and its access pattern"] -->|"then"| B["2 Classify: size, sensitivity, sharing"]
+  B -->|"then"| C["3 Choose a home for each item"]
+  C -->|"then"| D["4 Decide freshness and invalidation"]
+  D -->|"then"| E["5 Plan offline and failure cases"]
+  E -->|"then"| F["6 Cover security and cleanup"]
+  F -->|"then"| G["7 Measure and state trade-offs"]
+  </pre>
+  <figcaption>Seven steps for answering a storage and caching question</figcaption>
+</figure>
+<figure class="diagram" id="f4-worksheet">
+  <table class="stack">
+    <thead><tr><th>Question for each data item</th><th>Examples of the answer</th></tr></thead>
+    <tbody>
+      <tr><td>What is it, and how big?</td><td>A feed page of 20 posts, about 50 KB. Avatars, 5 KB each</td></tr>
+      <tr><td>Who may see it?</td><td>Public posts, or private messages. This decides shared or private caches</td></tr>
+      <tr><td>How often does it change, and how stale may it be?</td><td>New posts every few seconds, a few seconds of staleness is fine. A price, none</td></tr>
+      <tr><td>Where does it live?</td><td>Memory now, IndexedDB for reopen, HTTP cache and CDN for images</td></tr>
+      <tr><td>How is it refreshed or invalidated?</td><td>Stale-while-revalidate, push events, delete on write</td></tr>
+      <tr><td>What if the network or storage is gone?</td><td>Show the saved copy with a "last updated" note. Queue writes. Handle quota errors</td></tr>
+      <tr><td>What happens on logout or on a shared device?</td><td>Clear memory, stores and private caches</td></tr>
+      <tr><td>How do you know it works?</td><td>Hit ratio, cold and warm load times, error and offline tests</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A worksheet to run over each piece of data in a design answer</figcaption>
+</figure>
+<p>
+  Two habits make the answer sound senior. <strong>Say the failure case</strong> next to each choice ("IndexedDB, and I treat it as a cache, so if it is evicted I refetch"). And <strong>say what you would not do</strong> and why ("not localStorage for the feed, because it is synchronous and capped at about 5 MB"). Both show that you chose, rather than recited.
+</p>
+
+<h3 id="s4-int-feed">Worked example: a news feed</h3>
+<p>
+  <strong>Prompt.</strong> "Design the client for a news feed that opens instantly, works with a poor connection, and stays fresh." The data and its homes are in <a class="figref" href="#f4-feed-plan"></a>. The idea is a <strong>layered read path</strong>: answer from the nearest layer that has data, then refresh from the network behind it, so the user never waits on the slowest layer (<a class="figref" href="#f4-feed-seq"></a>).
+</p>
+<figure class="diagram" id="f4-feed-plan">
+  <table class="stack">
+    <thead><tr><th>Data</th><th>Where it lives</th><th>Freshness and invalidation</th><th>Failure case</th></tr></thead>
+    <tbody>
+      <tr><td>The current feed page, as entities</td><td>Memory in a normalized store, fed by a query cache</td><td>Stale time of seconds, refetch on focus, push for new items</td><td>Lost on reload, rebuilt from the layers below</td></tr>
+      <tr><td>The last feed, for instant reopen</td><td>IndexedDB, newest 100 posts</td><td>Overwritten after each successful fetch</td><td>Evicted: show a skeleton, then load</td></tr>
+      <tr><td>Images and the app shell</td><td>CDN, HTTP cache and a service worker cache</td><td>Hashed assets with <code>immutable</code>. Images with long lifetimes and sized variants</td><td>Offline: cached shell, placeholders for new images</td></tr>
+      <tr><td>The feed API response</td><td>CDN <code>s-maxage</code> for anonymous users. <code>private</code> for personalised feeds</td><td>Short lifetime, <code>stale-while-revalidate</code>, ETag</td><td>Origin down: <code>stale-if-error</code></td></tr>
+      <tr><td>Scroll position and the open filter</td><td>URL and <code>sessionStorage</code></td><td>Restored on back navigation</td><td>Missing: start at the top</td></tr>
+      <tr><td>Likes and comments the user makes</td><td>Optimistic update, then an outbox in IndexedDB if offline</td><td>Reconciled with the server response</td><td>Rejected: roll back and notify</td></tr>
+      <tr><td>The user's session</td><td>HttpOnly cookie</td><td>Server-side session with a lifetime</td><td>Expired: re-login, keep drafts</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Where each piece of data in a news feed lives, and how it stays correct</figcaption>
+</figure>
+<figure class="diagram" id="f4-feed-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant U as User
+  participant M as Memory
+  participant I as IndexedDB
+  participant N as Network
+  U->>M: Open the app
+  M-->>U: Miss
+  U->>I: Read the last feed
+  I-->>U: Saved feed in milliseconds
+  U->>N: Fetch the newest feed
+  N-->>U: Fresh feed
+  U->>I: Save it for next time
+  </pre>
+  <figcaption>The layered read path of a feed: memory, then IndexedDB, then the network</figcaption>
+</figure>
+<p>
+  The script simulates the read path with realistic gaps (memory 0 ms, IndexedDB about 8 ms, network about 150 ms). <a class="figref" href="#f4-feed-results"></a> shows the first content the user sees. On a cold start with no saved data, the user waits for the network. When the app is reopened, the saved feed shows after about 9 ms and is then replaced by the fresh one. Navigating back finds it in memory instantly. With no network and saved data, the saved feed is shown. With no network and nothing saved, the screen shows an empty offline state after the failed request returns.
+</p>
+<figure class="diagram" id="f4-feed-results">
+  <table class="stack">
+    <thead><tr><th>Situation</th><th>First content from</th><th>After</th></tr></thead>
+    <tbody>
+      <tr><td>Cold start, nothing saved</td><td>Network</td><td>about 166 ms</td></tr>
+      <tr><td>Reopen the app</td><td>IndexedDB, then the network refreshes it</td><td>about 9 ms</td></tr>
+      <tr><td>Navigate back</td><td>Memory, then a background refresh</td><td>0 ms</td></tr>
+      <tr><td>Offline, saved feed exists</td><td>IndexedDB</td><td>about 8 ms</td></tr>
+      <tr><td>Offline, nothing saved</td><td>An empty offline state</td><td>after the failed request, about 160 ms</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Measured first content of the layered read path (simulated delays)</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/layered-store.js"></code></pre>
+<p>
+  <strong>Trade-offs to name.</strong> Showing the saved feed first means a brief stale view, so mark when it was updated and avoid shifting items when the fresh data arrives (insert new posts behind a "new posts" button). IndexedDB adds code, but a feed of 100 posts is too large and too structured for <code>localStorage</code>. Personalised feeds cannot use shared CDN caching, so the CDN holds only the images and the shell. Cache sizes need limits so the app does not fill the quota.
+</p>
+
+<h3 id="s4-int-chat">Worked example: a chat app</h3>
+<p>
+  <strong>Prompt.</strong> "Design the client data model for a chat app with history, live messages and offline sending." Chat adds two problems the feed lacks: <strong>messages arrive from several sources</strong> (the history request, the live WebSocket, your own sends), and <strong>order and duplicates</strong> matter. <a class="figref" href="#f4-chat-plan"></a> gives the plan.
+</p>
+<figure class="diagram" id="f4-chat-plan">
+  <table class="stack">
+    <thead><tr><th>Concern</th><th>Design</th></tr></thead>
+    <tbody>
+      <tr><td>Message storage</td><td>Messages by id per conversation (normalized), ordered by a server sequence number. Persist recent ones in IndexedDB</td></tr>
+      <tr><td>Merging sources</td><td><code>upsert</code> by id. A message from the history request and from the socket merges into one</td></tr>
+      <tr><td>Sending</td><td>Show it at once under a client id as "sending". Save it to the outbox. Replace it when the server returns the real id and sequence number</td></tr>
+      <tr><td>Retries</td><td>Idempotency key per message, backoff, and a visible "failed, tap to retry" state</td></tr>
+      <tr><td>Catching up after a disconnect</td><td>Remember the highest sequence number seen (the cursor). On reconnect ask for messages after it</td></tr>
+      <tr><td>Read state and typing</td><td>Not stored. Ephemeral events over the socket</td></tr>
+      <tr><td>Unread counts</td><td>Derived from the last-read cursor and the latest sequence number, not stored separately</td></tr>
+      <tr><td>Media</td><td>Upload with progress, thumbnails through the CDN, originals in the Cache API on demand</td></tr>
+      <tr><td>Privacy</td><td>Clear the local database at logout. Consider encryption for sensitive chats, with the key held outside the page storage (VERIFY the options)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The client data plan for a chat app</figcaption>
+</figure>
+<p>
+  The script reproduces the core logic. Two messages are loaded and the cursor is 2. After a reconnect, the app asks only for messages after the cursor and receives two more (<a class="figref" href="#f4-chat-seq"></a>). A new message is shown at once as "sending", a duplicate push of an older message merges and creates no second copy, and when the server confirms the sent message, its temporary entry is replaced by the saved one in the right place.
+</p>
+<figure class="diagram" id="f4-chat-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant U as User
+  participant C as Chat client
+  participant S as Server
+  U->>C: Send a message
+  C->>C: Show it as sending, save to the outbox
+  C->>S: Send with a client id
+  S-->>C: Confirm with a real id and sequence number
+  C->>C: Replace the temporary entry, remove from the outbox
+  Note over C,S: After a disconnect, ask for messages after the last cursor
+  </pre>
+  <figcaption>Sending in a chat client: optimistic, confirmed with a sequence number, caught up with a cursor</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/chat-cache.js"></code></pre>
+<p>
+  <strong>Trade-offs to name.</strong> Ordering by a server sequence number is reliable, while client timestamps drift. Keeping every message forever fills the quota, so keep the recent window offline and fetch older history on scroll. End-to-end encryption makes server-side search and caching of content impossible, which moves search to the client. Memory is the place for the open conversation, IndexedDB for all of them.
+</p>
+
+<h3 id="s4-int-checklist">One-page decision checklist</h3>
+<p>
+  Run this list over any new screen or any design question. Each line is one decision you should be able to state.
+</p>
+<figure class="diagram" id="f4-checklist">
+  <table class="stack">
+    <thead><tr><th>Area</th><th>Decide</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Data</strong></td><td>What is it, how big, how often does it change, who may see it, who owns it (client or server)?</td></tr>
+      <tr><td><strong>Home</strong></td><td>Memory, URL, cookie, <code>localStorage</code>, <code>sessionStorage</code>, IndexedDB, Cache API, HTTP cache or CDN? Secrets only in HttpOnly cookies or memory</td></tr>
+      <tr><td><strong>Freshness</strong></td><td>Allowed staleness per item. Stale time, <code>max-age</code>, <code>s-maxage</code>, <code>stale-while-revalidate</code>. ETag for cheap revalidation</td></tr>
+      <tr><td><strong>Invalidation</strong></td><td>Hashed names, invalidate on write, set from the response, push events, purge. A short TTL as a safety net</td></tr>
+      <tr><td><strong>Keys</strong></td><td>Every input that changes the answer is in the key. Prefix invalidation works. Cursor pagination for changing lists</td></tr>
+      <tr><td><strong>Shape</strong></td><td>Shared, edited entities are normalized by id. Derived values are selectors, not stored copies</td></tr>
+      <tr><td><strong>Writes</strong></td><td>Optimistic with rollback where safe. An outbox with idempotency keys for offline. A rule for conflicts</td></tr>
+      <tr><td><strong>Failure</strong></td><td>Quota errors caught, storage treated as a cache, versions and migrations, corrupt data falls back to defaults, offline state shown</td></tr>
+      <tr><td><strong>Security</strong></td><td>No tokens or personal data in web storage. <code>private</code> for personal responses. Clear stores and caches at logout</td></tr>
+      <tr><td><strong>Layers</strong></td><td>Lifetimes shrink toward the user. A purge reaches the CDN but not browsers, so use versioned URLs</td></tr>
+      <tr><td><strong>Verify</strong></td><td>Hit ratio, cold and warm load, offline run, upgrade from the previous version, a second tab, a second user on the same device</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A one-page decision checklist for storage and caching</figcaption>
+</figure>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Design the client-side storage and caching for a news feed app.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A layered read path: memory, then IndexedDB, then the network, with stale-while-revalidate across them, plus HTTP and CDN caching for assets and images.</p>
+<ul>
+  <li><strong>Memory:</strong> the current pages as normalized entities in a query cache, with a stale time of a few seconds, so navigating back is instant.</li>
+  <li><strong>IndexedDB:</strong> the latest 100 posts, so reopening shows content in milliseconds, then refreshes. Treated as a cache that may be evicted.</li>
+  <li><strong>HTTP, CDN and service worker:</strong> hashed assets with <code>immutable</code>, images in sized variants with long lifetimes, the shell precached for offline.</li>
+  <li><strong>API:</strong> cursor pagination, ETag, <code>stale-while-revalidate</code>. Anonymous feeds at the CDN, personal feeds <code>private</code>.</li>
+  <li><strong>Writes:</strong> likes and comments optimistic, with an outbox if offline.</li>
+  <li><strong>Freshness:</strong> new posts through a push event or a polling interval, shown behind a "new posts" button so the layout does not jump.</li>
+</ul>
+<p><strong>Measured shape.</strong> In my simulation the cold start took about 166 ms to reach first content, a reopen about 9 ms, and navigating back 0 ms.</p>
+<p><strong>Trade-offs.</strong> A brief stale view versus speed, more code for IndexedDB versus a simpler store, and the storage limit, so I cap the number of cached posts.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if the user logs out? (Clear memory, IndexedDB and private caches, and end the server session.)</li>
+  <li>How do you keep two tabs consistent? (<code>BroadcastChannel</code> or a refetch on focus.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Design the data layer of a chat client with offline sending.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Normalize messages by id, order them by a server sequence number, merge every source with an upsert, send optimistically through an outbox with idempotency keys, and catch up from a stored cursor after a disconnect.</p>
+<ul>
+  <li><strong>Store:</strong> <code>messages.byId</code> and an ordered id list per conversation, persisted in IndexedDB for the recent window.</li>
+  <li><strong>Merging:</strong> history, the live socket and your own sends all upsert by id. A duplicate push creates no duplicate row.</li>
+  <li><strong>Sending:</strong> add the message under a client id marked "sending", save it in the outbox, send with an idempotency key, then replace it with the server's id and sequence number.</li>
+  <li><strong>Reconnect:</strong> remember the highest sequence seen. Ask the server for messages after it, so nothing is missed or fetched twice.</li>
+  <li><strong>Derived values:</strong> unread counts come from the last-read cursor and the latest sequence.</li>
+  <li><strong>Ephemeral events:</strong> typing and presence are not stored.</li>
+  <li><strong>Cleanup:</strong> a window of recent messages offline, older history on scroll, and a wipe at logout.</li>
+</ul>
+<p><strong>Why a sequence number.</strong> Client clocks drift, and two messages can share a timestamp. A server counter gives a total order.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if the send response is lost? (The client retries with the same key and the server returns the existing message.)</li>
+  <li>How do you search history? (On the server, or locally over IndexedDB if messages are end-to-end encrypted.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you structure your answer to any "where would you store and cache this?" question?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I list the data, classify each item, pick a home for each, say how it stays fresh, and then cover offline, failure, security and measurement. I name the trade-off of each choice.</p>
+<ol>
+  <li><strong>List the data</strong> and how it is accessed.</li>
+  <li><strong>Classify:</strong> size, sensitivity, who shares it, how often it changes.</li>
+  <li><strong>Choose a home:</strong> memory, URL, cookie, web storage, IndexedDB, Cache API, HTTP cache or CDN, using the decision map.</li>
+  <li><strong>Freshness and invalidation:</strong> allowed staleness, hashed names, invalidate on write, push events, a TTL safety net.</li>
+  <li><strong>Offline and failure:</strong> outbox, quota errors, versions and migrations, a fallback when storage is missing.</li>
+  <li><strong>Security and cleanup:</strong> no secrets in script-readable stores, <code>private</code> caching, clear at logout.</li>
+  <li><strong>Measure and trade-offs:</strong> hit ratio, cold and warm load times, and what complexity I accepted.</li>
+</ol>
+<p><strong>What I avoid.</strong> Naming a tool before the data. Putting server data into a global store. Using <code>localStorage</code> for large or sensitive values. Forgetting invalidation, which is where most real bugs are.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How would you change the design for a low-end phone on 3G? (Smaller pages, a stricter cache budget, no heavy offline sync, and the saved copy shown first.)</li>
+  <li>What would you measure first? (Time to first content on a cold and a warm start, and the cache hit ratio.)</li>
+  <li>What is the riskiest part? (Invalidation, so I add a TTL safety net and a way to clear everything.)</li>
+</ul>
+</div>
+</div>
+
+<h2 class="part newpage">Common mistakes</h2>
+<ul>
+  <li><strong>Choosing a tool before describing the data.</strong> "Use Redux" or "use localStorage" says nothing until you know the data's size, sensitivity, sharing and freshness.</li>
+  <li><strong>Putting a token in <code>localStorage</code>.</strong> Any script on the page can read it. Use an HttpOnly cookie, or keep a short-lived token in memory.</li>
+  <li><strong>Storing large or growing data in <code>localStorage</code>.</strong> It is synchronous, capped at about 5 MB and throws when full. Use IndexedDB.</li>
+  <li><strong>No <code>try</code> and <code>catch</code> around storage.</strong> Private modes, a full quota and blocked storage all throw, and the app should still start.</li>
+  <li><strong>Trusting stored values.</strong> Users can edit them, and old releases wrote them in older shapes. Validate, version and migrate.</li>
+  <li><strong>Treating <code>no-cache</code> as "do not cache".</strong> It means "revalidate before use". Sensitive responses need <code>no-store</code>.</li>
+  <li><strong>Long-lived cache headers on HTML or on files with stable names.</strong> Users keep old pages and old files. Hash the file names and keep the document fresh.</li>
+  <li><strong>Personal responses in a shared cache.</strong> A CDN may serve one user's data to another. Use <code>private</code>, or do not cache.</li>
+  <li><strong>Varying on a header with many values.</strong> <code>Vary: Cookie</code> or <code>User-Agent</code> leaves almost no shared copies.</li>
+  <li><strong>Cookies that are big or too many.</strong> They are sent with every request. Keep an id in the cookie and the data on the server.</li>
+  <li><strong>Treating IndexedDB as a speed upgrade.</strong> It is better for size, structure and non-blocking, not for small data. Write in batches, and yield between them.</li>
+  <li><strong>Awaiting a <code>fetch</code> inside an IndexedDB transaction.</strong> The transaction commits while you wait and the next write fails. Fetch first, then write.</li>
+  <li><strong>A service worker with no update plan.</strong> Cached worker files, cache names without versions, and automatic takeover under open pages leave users stuck or confused.</li>
+  <li><strong>Copying API data into a global store by hand.</strong> It duplicates server state and re-implements caching badly. Use a query library for server data.</li>
+  <li><strong>Nested duplicated data.</strong> The same user in three places, and one update that reaches only one. Normalize shared entities.</li>
+  <li><strong>Offset pagination on a changing list.</strong> Pages repeat or skip items. Use cursors for feeds.</li>
+  <li><strong>Optimistic updates with no rollback.</strong> A failed request leaves the screen wrong, with no message.</li>
+  <li><strong>Forgetting logout.</strong> Memory, stores, caches and the session must all be cleared, or the next user sees the last user's data.</li>
+</ul>
+
+<section class="cheatsheet">
+  <h2 class="part">Quick-revision cheat sheet</h2>
+  <table class="annot">
+    <caption>Need to first choice</caption>
+    <thead><tr><th>Need</th><th>Choose</th><th>Remember</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Session or credential</strong></td><td>HttpOnly, Secure, SameSite cookie, or memory</td><td>Never web storage. HttpOnly limits theft, not use.</td></tr>
+      <tr><td><strong>Small preference</strong></td><td><code>localStorage</code></td><td>5 MB, strings, synchronous, not in workers. Wrap in try and catch.</td></tr>
+      <tr><td><strong>One tab's flow</strong></td><td><code>sessionStorage</code> or memory</td><td>Per tab. <code>window.open</code> copies it, a <code>_blank</code> link does not.</td></tr>
+      <tr><td><strong>Large or queried data</strong></td><td>IndexedDB (idb, Dexie)</td><td>Atomic transactions, versions in <code>upgrade</code>, batch large writes.</td></tr>
+      <tr><td><strong>Offline pages and assets</strong></td><td>Service worker and Cache API</td><td>Version the cache, clean in <code>activate</code>, update on approval.</td></tr>
+      <tr><td><strong>Static files</strong></td><td>Hashed names, <code>max-age</code> a year, <code>immutable</code></td><td>HTML stays <code>no-cache</code> with an ETag.</td></tr>
+      <tr><td><strong>Public API reads</strong></td><td><code>s-maxage</code> and <code>stale-while-revalidate</code> at the CDN</td><td>Personal data is <code>private</code>. Watch <code>Vary</code>.</td></tr>
+      <tr><td><strong>Server data in the UI</strong></td><td>Query cache with <code>staleTime</code> and <code>gcTime</code></td><td>Same key means one request. Invalidate on write.</td></tr>
+      <tr><td><strong>Shared, edited entities</strong></td><td>Normalize: byId and allIds</td><td>One write fixes every view. Derived data is a selector.</td></tr>
+    </tbody>
+  </table>
+  <div class="cols">
+    <h3>Cache terms</h3>
+    <ul>
+      <li>Hit, miss, hit ratio, TTL, eviction (LRU, LFU).</li>
+      <li>Cache-aside: read through, delete on write.</li>
+      <li>Write-through: both at once. Write-back: later.</li>
+      <li>Stampede: share one request, jitter TTLs.</li>
+    </ul>
+    <h3>HTTP caching</h3>
+    <ul>
+      <li><code>no-cache</code> = ask first. <code>no-store</code> = never keep.</li>
+      <li>ETag and <code>304</code>: no body, one round trip.</li>
+      <li><code>s-maxage</code> is for shared caches only.</li>
+      <li>Purge reaches the CDN, not browsers.</li>
+    </ul>
+    <h3>Safety</h3>
+    <ul>
+      <li>Treat stored data as a cache you can lose.</li>
+      <li>Catch <code>QuotaExceededError</code>. Ask <code>persist()</code> for what you cannot rebuild.</li>
+      <li>Version and migrate. Clear everything at logout.</li>
+    </ul>
+    <h3>State</h3>
+    <ul>
+      <li>Local, global, server, URL. Lowest level first.</li>
+      <li>Server state is a cache. Use a query library.</li>
+      <li>Reducers are pure. Selectors are memoized.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="cheatsheet">
+  <h2 class="part">Storage comparison on one page</h2>
+  <table class="annot">
+    <thead><tr><th>Store</th><th>Capacity</th><th>Lifetime</th><th>Scope</th><th>API</th><th>Sent to server</th><th>Script can read</th><th>Best for</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Cookie</strong></td><td>About 4 KB each</td><td>Session, or to expiry (400 days in Chrome)</td><td>Site by domain and path</td><td>Sync string</td><td>Yes, every matching request</td><td>Not if HttpOnly</td><td>Session id</td></tr>
+      <tr><td><strong><code>localStorage</code></strong></td><td>About 5 MB</td><td>Until cleared</td><td>Origin, all tabs</td><td>Sync strings</td><td>No</td><td>Yes</td><td>Small preferences</td></tr>
+      <tr><td><strong><code>sessionStorage</code></strong></td><td>About 5 MB</td><td>Until the tab closes</td><td>One tab and origin</td><td>Sync strings</td><td>No</td><td>Yes</td><td>Wizard and tab state</td></tr>
+      <tr><td><strong>IndexedDB</strong></td><td>Large, share of disk</td><td>Until cleared or evicted</td><td>Origin, workers too</td><td>Async, transactions</td><td>No</td><td>Yes</td><td>Large and offline data</td></tr>
+      <tr><td><strong>Cache API</strong></td><td>Large, same quota</td><td>Until deleted or evicted</td><td>Origin, workers too</td><td>Async promises</td><td>No</td><td>Yes</td><td>Assets and responses</td></tr>
+      <tr><td><strong>Memory</strong></td><td>Device memory</td><td>Until reload</td><td>One page</td><td>Variables</td><td>No</td><td>Only while open</td><td>Query results, tokens</td></tr>
+    </tbody>
+  </table>
+  <div class="cols">
+    <h3>Quota and eviction</h3>
+    <ul>
+      <li>IndexedDB and Cache API share one origin quota.</li>
+      <li><code>navigator.storage.estimate()</code> shows use and quota.</li>
+      <li>Best-effort data is evicted per origin, oldest use first.</li>
+      <li><code>persist()</code> asks for protection, and may be refused.</li>
+    </ul>
+    <h3>Workers</h3>
+    <ul>
+      <li>IndexedDB and Cache API: yes.</li>
+      <li>Web Storage pair: no.</li>
+      <li>Cookies: not directly.</li>
+    </ul>
+    <h3>Cross-tab news</h3>
+    <ul>
+      <li><code>storage</code> event: other tabs only.</li>
+      <li><code>BroadcastChannel</code>: any message, workers too.</li>
+    </ul>
+    <h3>Security</h3>
+    <ul>
+      <li>Only HttpOnly cookies hide from XSS.</li>
+      <li>Anything sent automatically needs CSRF care.</li>
+      <li>Users can edit all of it, so validate.</li>
+    </ul>
+  </div>
+</section>
+
+<h2 class="part newpage">Scenario-based practice questions</h2>
+<p>Ten situations of the kind interviewers set. Try each before reading the outline. The outlines give the order of thinking and the main points, and are not a complete essay.</p>
+
+<div class="scenario">
+<h3 class="q">S1. An email client must open instantly and work with no connection.</h3>
+<div class="answer">
+<ul>
+  <li>Messages and folders in IndexedDB, with indexes on folder, date and read state. Treat it as a cache of the server.</li>
+  <li>The shell and assets precached by a service worker, so the app opens offline. An offline fallback for navigations.</li>
+  <li>Read path: memory, then IndexedDB, then network, with stale-while-revalidate. Show "last synced" time.</li>
+  <li>Sending, deleting and flagging go through an outbox with idempotency keys. Sync with backoff and a conflict rule.</li>
+  <li>Request <code>persist()</code> for unsent drafts. Cap stored history. Wipe everything at logout.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S2. After each deploy, some users keep seeing the old version for days.</h3>
+<div class="answer">
+<ul>
+  <li>Check the HTML headers first. It should be <code>no-cache</code> with an ETag, or have a short CDN lifetime.</li>
+  <li>Check that assets have content hashes and long <code>immutable</code> lifetimes. Keep old assets on the server for a few releases.</li>
+  <li>Purge the HTML at the CDN on deploy. Check <code>Age</code> and the CDN's hit header.</li>
+  <li>Look for a service worker serving an old shell. Serve <code>sw.js</code> with <code>no-cache</code>, version caches and show an update prompt.</li>
+  <li>Add a version check that tells open tabs to refresh.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S3. Where do you store the auth session, the user's theme and their draft post?</h3>
+<div class="answer">
+<ul>
+  <li>Session: an HttpOnly, Secure, SameSite cookie holding an id, with the data in a server store. Add CSRF protection.</li>
+  <li>Theme: <code>localStorage</code>, and a cookie as well if the server renders the first byte in that theme.</li>
+  <li>Draft: IndexedDB or <code>localStorage</code> with a draft id so tabs do not collide, saved with a debounce. No secrets in it.</li>
+  <li>Failure cases: full quota, a draft from an older version, logout on a shared device.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S4. A product list has filters and sort. Back navigation resets them, and users cannot share a filtered view.</h3>
+<div class="answer">
+<ul>
+  <li>Move filters, sort and page into the URL as query parameters. Parse them defensively and fall back to defaults.</li>
+  <li>Use the query parameters in the cache key, so each combination has its own cached result.</li>
+  <li>Restore scroll position from <code>sessionStorage</code> or the router's scroll restoration.</li>
+  <li>Use cursor or page keys that survive refresh. Seed the next view with <code>placeholderData</code> so it feels instant.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S5. The cart shows different totals in two tabs, and a stale price appears at checkout.</h3>
+<div class="answer">
+<ul>
+  <li>The cart is server state with a local copy. Fetch it on focus and after each mutation, and write the mutation response into the cache.</li>
+  <li>Sync tabs with <code>BroadcastChannel</code> or the <code>storage</code> event.</li>
+  <li>Never trust cached prices at checkout. Recalculate on the server when the order is placed and show any change before payment.</li>
+  <li>Short stale time for the cart, longer for the catalogue. Handle price changes with a visible message.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S6. An infinite-scroll feed shows duplicate posts, and refreshing it re-downloads everything.</h3>
+<div class="answer">
+<ul>
+  <li>Duplicates come from offset pagination on a list that changes. Switch to cursor pagination, and de-duplicate by id when merging pages.</li>
+  <li>Store posts normalized by id, and pages as arrays of ids.</li>
+  <li>Use an infinite query with a cap on kept pages. A refresh refetches the first page and merges, not every page.</li>
+  <li>Add ETags so refetches are small <code>304</code> responses. New posts appear behind a "new posts" button.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S7. The app lets users download 300 MB of offline maps. Some users lose them after a while.</h3>
+<div class="answer">
+<ul>
+  <li>Store tiles in the Cache API or IndexedDB as blobs, written through a service worker, in batches.</li>
+  <li>Check <code>navigator.storage.estimate()</code> before starting, and catch <code>QuotaExceededError</code>.</li>
+  <li>Call <code>persist()</code>. Without it the browser may evict the origin under pressure, which explains the lost data.</li>
+  <li>Show progress and size, resume interrupted downloads, and offer a delete button. Verify the integrity of each chunk.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S8. A user changes their name, and some screens still show the old one.</h3>
+<div class="answer">
+<ul>
+  <li>The user is stored in several nested copies, in several query results. Only one was updated.</li>
+  <li>Normalize shared entities (users by id), so one write updates every view, or use a normalized cache.</li>
+  <li>With a query library, invalidate every query that includes users, using a shared key prefix, or update each cached entry.</li>
+  <li>Push the change to other tabs and devices, and test that all screens agree.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S9. A user logs out on a shared computer. What must be cleared?</h3>
+<div class="answer">
+<ul>
+  <li>End the session on the server and delete the cookie.</li>
+  <li>Clear in-memory state and the query cache, so the next user cannot see old data.</li>
+  <li>Remove the user's keys from <code>localStorage</code> and <code>sessionStorage</code>, and delete or clear IndexedDB databases.</li>
+  <li>Delete service worker caches that hold private responses.</li>
+  <li>Tell other tabs through <code>BroadcastChannel</code> or the <code>storage</code> event, so they log out too.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S10. Your API is behind a CDN. Hit ratio is near zero, and once a user saw another user's data.</h3>
+<div class="answer">
+<ul>
+  <li>The leak: a personalised response was cacheable by a shared cache. Mark it <code>private, no-store</code> and fix the cache rules.</li>
+  <li>The low hit ratio: look for <code>Vary: Cookie</code>, <code>Vary: User-Agent</code>, tracking query parameters in the key, and responses that set cookies.</li>
+  <li>Split the API: public reads with <code>public, s-maxage</code> and <code>stale-while-revalidate</code>, personal reads private.</li>
+  <li>Normalise the cache key. Add purge by tag for content changes. Monitor hit ratio and test for leaks with two users.</li>
+</ul>
+</div>
+</div>
+
+<h2 class="part newpage">Further reading</h2>
+<p>Primary sources worth opening after this chapter. Titles describe what each covers. I did not copy their wording, and I could not open every page from the sandbox where this chapter was written (VERIFY the links and the current limits before quoting them).</p>
+<ul>
+  <li><strong>MDN Web Docs, "HTTP caching"</strong> (developer.mozilla.org/en-US/docs/Web/HTTP/Caching): freshness, validation, <code>Vary</code> and the directives in detail.</li>
+  <li><strong>RFC 9111, "HTTP Caching"</strong> (rfc-editor.org): the rules that browsers and CDNs implement, including heuristic freshness.</li>
+  <li><strong>web.dev, "Storage for the web"</strong> and <strong>MDN, "Storage quotas and eviction criteria"</strong> (web.dev/articles/storage-for-the-web): quotas, persistence and eviction by browser.</li>
+  <li><strong>MDN Web Docs, "Using IndexedDB"</strong> and the <code>idb</code> and Dexie documentation: stores, transactions, versioning and the wrapper libraries.</li>
+  <li><strong>Workbox documentation</strong> (developer.chrome.com/docs/workbox) and web.dev's service worker guides: strategies, precaching and the lifecycle.</li>
+  <li><strong>TanStack Query documentation, "Important Defaults" and "Query Invalidation"</strong> (tanstack.com/query): stale time, garbage collection time and optimistic updates.</li>
+  <li><strong>Redux documentation, "Normalizing State Shape"</strong> (redux.js.org): the byId and allIds pattern.</li>
+</ul>
+
+<h2 class="part">Editorial notes</h2>
+<div class="editorial">
+  <ul>
+    <li><strong>Structure:</strong> topics are numbered H2 (<a class="numref" href="#s4-intro"></a> to <a class="numref" href="#s4-interview"></a>) and subtopics numbered H3. Every subtopic has at least one figure that the text refers to. Each topic ends with its own Most Asked Interview Questions block (39 questions, 200 to 340 words each, with follow-ups). The end of the chapter has common mistakes, a cheat sheet, the storage comparison on one page and 10 scenarios.</li>
+    <li><strong>Your outline was followed in order.</strong> I added one thing: topic <a class="numref" href="#s4-state"></a> on state management sits in this chapter as you listed it, so the roadmap chapter "State Management" now overlaps. I changed its note to say it should become library-level depth (Redux Toolkit, NgRx, signals) or merge.</li>
+    <li><strong>Not repeated from earlier chapters:</strong> the header and directive tables and the cookie attribute syntax (Chapter 1), the XSS and CSRF side of storage and tokens (Chapter 2), and the first caching policy table, the stale-while-revalidate idea and the strategy script (Chapter 3). They are linked. This chapter adds request flows, validators, a runnable shared cache, <code>Vary</code>, reload behaviour, the Cache API rules, the update flow, and a database and state view. An automated overlap check compared the chapters (see the final report).</li>
+    <li><strong>Diagrams:</strong> "reference and adapt from existing sources and credit them" was done as concept credit only. Every diagram was drawn again from scratch, and figures whose idea comes from MDN, web.dev, Workbox, Redux or TanStack Query documentation carry a credit line. No image was copied or embedded, because I could not check licenses from the sandbox. Sources are listed in <code>SOURCES.md</code>.</li>
+    <li><strong>A finding worth knowing:</strong> IndexedDB was <em>slower</em> than parsing a <code>localStorage</code> string for 10,000 small rows in my test (about 50 ms against 3 ms). The chapter says so. IndexedDB wins on size (200,000 rows stored where <code>localStorage</code> threw), partial reads, transactions and not holding one huge string, and it needs batching, since one big write loop froze the page for about 1.5 s.</li>
+    <li><strong>Measurements</strong> come from local runs with simulated delays, and show direction and relative size, not what your production will do.</li>
+    <li><strong>Examples not fully run:</strong> the Workbox files, the <code>idb</code> and Dexie file and the offline-fallback worker were syntax-checked only. The React Query example, the React state examples and the Angular signals store were not parsed or run, because there is no package access in the sandbox. Everything else ran.</li>
+    <li><strong>Marked VERIFY:</strong> browser storage limits and eviction rules, cookie limits and the third-party cookie plans, library defaults and option names (TanStack Query, SWR, Workbox, Dexie, Angular signals), reload behaviour per browser, the Cookie Store API, Background Sync, and every external link.</li>
+    <li><strong>Trade-offs</strong> appear as tables inside the topics where the choice arises, so there is no separate Trade-offs part.</li>
+  </ul>
+</div>

@@ -17,6 +17,7 @@ Browser demos start a tiny local server and drive headless Chromium. Delays are 
 | `cache-patterns.js` | 4.2 | Cache-aside, write-through and write-back: database reads and writes, stale data |
 | `relational-vs-document.js` | 4.2 | Join vs embedded document, and the cost of renaming a copied value |
 | `safe-storage.js` | 4.3 | localStorage wrapper: quota errors, corrupt JSON, versions, expiry |
+| `cookie-session.js` | 4.5 | A cookie-based session with a server-side store, and instant revocation |
 | `normalize.js` | 4.8 | Nested API data vs normalized state, and one write updating every view |
 | `etag-validation.js` | 4.9 | 200, then 304 with `If-None-Match` and `If-Modified-Since`, heuristic freshness |
 | `mini-cdn.js` | 4.9 | A shared cache that obeys `s-maxage`, `private`, `Vary`, ETag and stale-while-revalidate |
