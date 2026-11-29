@@ -94,3 +94,6 @@ The script refuses to run if the real dependencies are installed.
 
 ## Chapter 3 (Performance)
 Source: `src/chapters/03-performance.html`. Runnable examples: `code/03-performance/` (see its README). Browser demos need Playwright (`npm install` there). Preview PDFs without rendered diagrams: `output/PREVIEW-Chapter-03-performance-NO-DIAGRAMS.pdf` and `output/PREVIEW-Frontend-System-Design-Book-NO-DIAGRAMS.pdf`. The real PDFs (`Chapter-03-performance.pdf`, `Frontend-System-Design-Book.pdf`) need `npm install && npm run build` on a machine with npm access.
+
+## Chapter 4 (Database and Caching)
+Source: `src/chapters/04-database-caching.html`. Runnable examples: `code/04-database-caching/` (see its README). Preview PDFs without rendered diagrams: `output/PREVIEW-Chapter-04-database-caching-NO-DIAGRAMS.pdf` and `output/PREVIEW-Frontend-System-Design-Book-NO-DIAGRAMS.pdf` (Chapters 1 to 4). The real PDFs need `npm install && npm run build` on a machine with npm access.

@@ -99,3 +99,41 @@ Lab metric thresholds and Lighthouse weights; Workbox API; 103 Early Hints and H
 ### Code verification for Chapter 3 (Node 22, Playwright with Chromium, sandbox without network)
 Ran and produced the numbers quoted: critical-path, impact-calculator, p75-thresholds, rum-collector, bundle-budget, observe-vitals, text-waterfall, compression-js-css, code-splitting, script-loading, image-formats, lazy-images, layout-shift, cache-policies, swr-cache, sw-strategies, h2-multiplexing, resource-hints, parallel-requests, rendering-patterns, layout-thrashing, compositor-animation, debounce-throttle, virtual-list, worker-offload, memory-leak, metric-triage. Delays are simulated on localhost, so absolute numbers are small and only direction and ratios carry over.
 Syntax-checked only: service-worker-offline.js, network-aware.js, web-vitals-client.js (needs `npm install`), lighthouserc.json.
+
+## Chapter 4: Database and Caching
+
+All prose, code and diagrams are original. Facts below were read from the pages listed (search results on 2026-11-18). Content was paraphrased.
+
+### Facts and where they come from
+| Fact in the chapter | Source (VERIFY before quoting in writing) |
+|---|---|
+| `localStorage` about 5 MB of strings, synchronous, not available in workers | web.dev "Storage for the web" |
+| Chrome lets an origin use a large share of disk (reported as 60%); Safari origin quota up to 60% of disk for browser apps | web.dev "Storage for the web"; webkit.org "Updates to Storage Policy". The chapter says "a share of free disk" and marks per-browser numbers VERIFY |
+| Quota and eviction model (best-effort vs persistent, `persist()`, `estimate()`) | MDN "Storage quotas and eviction criteria"; developer.chrome.com storage buckets article |
+| Chrome caps cookie lifetime at 400 days | developer.chrome.com "Cookie Expires and Max-Age attributes now have upper limit" |
+| About 4096 bytes per cookie (name plus value) | RFC 6265bis draft (minimum capability). Browsers differ, marked VERIFY |
+| Heuristic freshness: about 10% of the age since `Last-Modified` | RFC 9111 (HTTP Caching) |
+| TanStack Query defaults (`staleTime` 0, `gcTime` 5 minutes, `cacheTime` renamed in v5) | TanStack Query docs "Important Defaults". Marked VERIFY |
+| Third-party cookie status per browser | Not researched in depth. Marked VERIFY in the text |
+
+### Concept credits for redrawn diagrams
+Every diagram was drawn again from scratch (Mermaid or a table). No image was copied or embedded. License status of the originals was not checked.
+
+| Figure (chapter 4) | Idea taken from |
+|---|---|
+| Caching stack, HTTP cache decision flow | MDN "HTTP caching", web.dev HTTP cache articles |
+| IndexedDB structure | MDN "Using IndexedDB" |
+| Quota and eviction flow | MDN "Storage quotas and eviction criteria", web.dev "Storage for the web" |
+| Service worker lifecycle events | web.dev and MDN service worker guides |
+| Caching strategies table | Workbox documentation, web.dev offline cookbook |
+| Query lifecycle (fresh, stale, inactive, collected) | TanStack Query documentation |
+| Normalized state shape | Redux documentation "Normalizing State Shape" |
+| Unidirectional data flow | Redux documentation "Redux Fundamentals" |
+
+### Items marked VERIFY in Chapter 4
+Browser quotas and eviction rules; cookie size and count limits; third-party cookie plans; reload behaviour per browser; library defaults and option names (TanStack Query, SWR, Workbox 7, Dexie, `idb`, Angular signals); Cookie Store API; Background Sync; Safari and Firefox clearing of script-writable storage; all external links.
+
+### Code verification for Chapter 4 (Node 22, Playwright with Chromium, sandbox without network)
+Ran and produced the numbers quoted: cache-algorithms, cache-patterns, relational-vs-document, safe-storage, normalize, etag-validation, mini-cdn, query-cache, optimistic-update, cache-keys, store, persist-store, url-state, layered-store, chat-cache, cookie-session, local-storage, session-storage, cookies, indexeddb (with mini-idb), offline-outbox, storage-quota, cache-api, sw-update-flow.
+Syntax-checked only: sw-offline-fallback.js, workbox-sw.js, workbox-build.config.js, idb-and-dexie.js.
+Not parsed or run (no JSX or TypeScript tooling and no npm): react-query-example.jsx, state-examples.jsx, signal-store.ts.

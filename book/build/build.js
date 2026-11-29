@@ -620,8 +620,25 @@ async function main() {
       await page.evaluate(() => document.fonts.ready);
     };
 
+    /* Chrome shrinks the WHOLE document when one element is wider than the text column (a wide table, for example), which
+       silently makes every page smaller. The text column is 162 mm = 612 px, so fail the build if anything is wider. */
+    const checkOverflow = async (name) => {
+      await page.setViewportSize({ width: 612, height: 900 });
+      const wide = await page.evaluate(() => {
+        const out = [];
+        for (const el of document.querySelectorAll('table, figure, img, svg, section')) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.right > 614) out.push(`${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} (${Math.round(r.right)} px)`);
+        }
+        return { scroll: document.documentElement.scrollWidth, out: out.slice(0, 6) };
+      });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      if (wide.scroll > 614) fail(`${name}: content is ${wide.scroll}px wide, the text column is 612px. Chrome would shrink every page. Widest: ${wide.out.join(', ')}`);
+    };
+
     const printPdf = async (name, html, outFile) => {
       await open(name, html);
+      await checkOverflow(name);
       const buffer = await page.pdf({
         preferCSSPageSize: true, // A4 + margins come from book.css
         printBackground: true,

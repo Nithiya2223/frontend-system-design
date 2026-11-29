@@ -241,7 +241,7 @@ flowchart TB
 
 <h3 id="s4-terms">Caching vocabulary: hit, miss, TTL and the rest</h3>
 <p>
-  A <strong>cache</strong> is a faster, smaller copy of data that is slower to get from its source. A <strong>hit</strong> means the copy was found and used. A <strong>miss</strong> means it was not, so the source was asked and, usually, the copy was stored for next time (<a class="figref" href="#f4-hit-miss"></a>). The share of requests that hit is the <strong>hit ratio</strong>, and it decides whether a cache is worth having: a cache with a 20% hit ratio adds work and saves little, one with 95% removes most of the load.
+  A <strong>cache</strong> is a faster, smaller copy of data that is slower to get from its source. A <strong>hit</strong> means the copy was found and used. A <strong>miss</strong> means it was not, so the source was asked and, usually, the copy was stored for next time (<a class="figref" href="#f4-hit-miss"></a>). The share of requests that hit is the <strong>hit ratio</strong> (<a class="figref" href="#f4-terms"></a> defines this and the other terms), and it decides whether a cache is worth having: a cache with a 20% hit ratio adds work and saves little, one with 95% removes most of the load.
 </p>
 <figure class="diagram" id="f4-hit-miss">
   <pre class="mermaid">
@@ -299,7 +299,7 @@ sequenceDiagram
 
 <h3 id="s4-write-patterns">Cache-aside, write-through and write-back</h3>
 <p>
-  Three patterns say how a cache and a database work together. In <strong>cache-aside</strong> (also called lazy loading) the application checks the cache first, and on a miss reads the database and fills the cache. On a write, it updates the database and deletes the cached entry. In <strong>write-through</strong> every write goes to the cache and the database together before it returns, so reads are always warm and fresh. In <strong>write-back</strong> (write-behind) a write goes only to the cache, and the database is updated later in a batch, which makes writes fast but risks losing them if the cache dies before the flush. <a class="figref" href="#f4-aside-seq"></a> shows the most common one.
+  Three patterns say how a cache and a database work together. In <strong>cache-aside</strong> (also called lazy loading) the application checks the cache first, and on a miss reads the database and fills the cache. On a write, it updates the database and deletes the cached entry. In <strong>write-through</strong> every write goes to the cache and the database together before it returns, so reads are always warm and fresh. In <strong>write-back</strong> (write-behind) a write goes only to the cache, and the database is updated later in a batch, which makes writes fast but risks losing them if the cache dies before the flush. <a class="figref" href="#f4-aside-seq"></a> shows the most common one, and <a class="figref" href="#f4-write-table"></a> compares all three.
 </p>
 <figure class="diagram" id="f4-aside-seq">
   <pre class="mermaid">
@@ -673,6 +673,7 @@ flowchart TB
   <li><strong>Security:</strong> equal. Both are readable by any script on the page.</li>
 </ul>
 <p><strong>When I pick which.</strong> Form wizard state, a restored scroll position, a one-time tab flag, OAuth <code>state</code> and PKCE values: <code>sessionStorage</code>. Theme, language, a dismissed banner: <code>localStorage</code>. Anything that must follow the user to other devices: the server.</p>
+<p><strong>Shared limits.</strong> Both hold only strings, about 5 MB per origin, with synchronous calls that block the main thread, and neither is available in workers. Both are cleared by "clear site data", and both throw when the quota is full, so every write belongs in a <code>try</code> and <code>catch</code>.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>If I duplicate a tab, what happens to <code>sessionStorage</code>? (Browsers copy it into the new tab, and after that the two are independent.)</li>
@@ -696,6 +697,7 @@ flowchart TB
   <li><strong>It is still readable by XSS.</strong> It is not a safe place for tokens.</li>
   <li><strong>Copy on <code>window.open()</code>:</strong> a child tab gets a snapshot, and later changes do not sync.</li>
   <li><strong>Same limits:</strong> about 5 MB, synchronous, strings only.</li>
+  <li><strong>Hidden coupling:</strong> code that assumes the data is there after a reload in a new tab will fail for users who open links in a new tab, so test that path and have a sensible default.</li>
 </ul>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
@@ -942,7 +944,7 @@ flowchart TB
 </figure>
 <pre><code class="language-javascript" data-src="04-database-caching/mini-idb.js"></code></pre>
 <p>
-  Keep one more point in mind: <strong>"asynchronous" does not mean "free"</strong>. The browser does the disk work off the main thread, but copying your objects into storage (structured clone) and the callbacks run on your thread. A later subtopic measures it.
+  Keep one more point in mind: <strong>"asynchronous" does not mean "free"</strong>. The browser does the disk work off the main thread, but copying your objects into storage (structured clone) and the callbacks run on your thread. A later subtopic measures it (<a class="figref" href="#f4-idb-perf"></a> sums up the results).
 </p>
 
 <h3 id="s4-idb-tx">Transactions</h3>
@@ -1149,7 +1151,7 @@ sequenceDiagram
   <a class="figref" href="#f4-master"></a> compares the five browser stores plus plain JavaScript memory on the properties that decide the choice. The Cache API stores request and response pairs, and is covered with service workers (<a class="secref" href="#s4-cache-api"></a>). Security exposure follows Chapter 2: anything readable by script is open to XSS (<a class="secref" href="#s2-storage"></a>), and anything sent automatically needs CSRF protection.
 </p>
 <figure class="diagram" id="f4-master">
-  <table class="stack">
+  <table class="stack wide">
     <thead><tr><th>Store</th><th>Capacity</th><th>Persistence</th><th>Scope</th><th>API</th><th>Sent to server</th><th>Security exposure</th><th>Best use</th></tr></thead>
     <tbody>
       <tr><td>Cookies</td><td>About 4 KB each, dozens per site</td><td>Session, or until expiry (max 400 days in Chrome)</td><td>Site, by domain and path</td><td>Sync string</td><td>Yes, every matching request</td><td>HttpOnly hides from script. Needs CSRF care</td><td>Session id, server-needed flags</td></tr>
@@ -1339,10 +1341,10 @@ state.users.byId.u1 = { ...state.users.byId.u1, name: 'Asha K' };</code></pre>
 </p>
 <figure class="diagram" id="f4-norm-pipeline">
   <pre class="mermaid">
-flowchart LR
-  A["API response, a tree"] -->|"normalize"| S["Entity store, by id"]
-  S -->|"selectors"| V["Nested view for a component"]
-  W["Mutation or update"] -->|"change one entity"| S
+  flowchart LR
+    A["API tree"] -->|"normalize"| S["Entity store"]
+    S -->|"selectors"| V["Nested view"]
+    W["Mutation"] -->|"change one entity"| S
   </pre>
   <figcaption>The data pipeline: normalize on the way in, denormalize with selectors on the way out</figcaption>
 </figure>
@@ -1526,8 +1528,22 @@ sequenceDiagram
 
 <h3 id="s4-http-validators">ETag, Last-Modified and conditional requests</h3>
 <p>
-  A <strong>validator</strong> lets a cache check a stale copy cheaply. The server sends one with the first response. An <strong><code>ETag</code></strong> is an opaque tag for a version of the content, often a hash. A <strong><code>Last-Modified</code></strong> is a date. The cache stores it and, when the copy is stale, sends it back: <code>If-None-Match: "tag"</code> or <code>If-Modified-Since: date</code>. If the content is unchanged the server answers <code>304</code> with no body, otherwise <code>200</code> with the new body. The script serves 50,000 bytes and shows all three: the full body once, then <code>304</code> with 0 bytes for both validators, then <code>200</code> again when the client sends a tag that does not match.
+  A <strong>validator</strong> lets a cache check a stale copy cheaply. The server sends one with the first response. An <strong><code>ETag</code></strong> is an opaque tag for a version of the content, often a hash. A <strong><code>Last-Modified</code></strong> is a date. The cache stores it and, when the copy is stale, sends it back: <code>If-None-Match: "tag"</code> or <code>If-Modified-Since: date</code>. If the content is unchanged the server answers <code>304</code> with no body, otherwise <code>200</code> with the new body. <a class="figref" href="#f4-validators"></a> compares the two. The script serves 50,000 bytes and shows all three: the full body once, then <code>304</code> with 0 bytes for both validators, then <code>200</code> again when the client sends a tag that does not match.
 </p>
+<figure class="diagram" id="f4-validators">
+  <table class="stack">
+    <thead><tr><th></th><th><code>ETag</code> with <code>If-None-Match</code></th><th><code>Last-Modified</code> with <code>If-Modified-Since</code></th></tr></thead>
+    <tbody>
+      <tr><td>What it is</td><td>An opaque tag for one version of the content</td><td>A date: when the content last changed</td></tr>
+      <tr><td>Precision</td><td>Exact: any change gives a new tag</td><td>One second, and cannot see a change that keeps the date</td></tr>
+      <tr><td>Cost for the server</td><td>Compute or store a hash or version</td><td>A timestamp, usually free</td></tr>
+      <tr><td>Behind several servers</td><td>All must give the same tag for the same content</td><td>All must give the same date</td></tr>
+      <tr><td>If both are sent</td><td>The ETag decides</td><td>Ignored</td></tr>
+      <tr><td>Without <code>Cache-Control</code></td><td>No help with freshness</td><td>Enables heuristic freshness, about 10% of the age</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The two validators compared: what each is and how caches use it</figcaption>
+</figure>
 <pre><code class="language-javascript" data-src="04-database-caching/etag-validation.js"></code></pre>
 <p>
   Details. <strong>The ETag takes priority</strong> when both validators are sent, because a date has only one-second precision. An ETag can be <strong>strong</strong> (<code>"abc"</code>, byte-for-byte identical) or <strong>weak</strong> (<code>W/"abc"</code>, equivalent, used for example when compression changes the bytes). With several servers behind a load balancer, make sure they produce the <em>same</em> ETag for the same content, or validation fails after every request that lands on a different machine. <strong>Heuristic freshness</strong>: when a response has <code>Last-Modified</code> but no explicit lifetime, a cache may treat it as fresh for a fraction of its age, commonly about 10%. A file changed three days ago may be reused for about 7 hours without asking, which is why you should always set <code>Cache-Control</code> explicitly.
@@ -1560,7 +1576,7 @@ flowchart TB
   <figcaption>Ways to deal with changed files, and which is best</figcaption>
 </figure>
 <p>
-  Two failure modes. If the <strong>HTML is cached for too long</strong>, users keep a page that points to old names, which may no longer exist on the server after the deploy (a blank page and 404 errors). Keep HTML at <code>no-cache</code> or a short CDN lifetime, and keep old assets on the server for a while after a release. And the opposite: if a hashed file has a <strong>short lifetime</strong>, you pay for revalidation on a file that can never change.
+  <a class="figref" href="#f4-busting-table"></a> compares the techniques. Two failure modes. If the <strong>HTML is cached for too long</strong>, users keep a page that points to old names, which may no longer exist on the server after the deploy (a blank page and 404 errors). Keep HTML at <code>no-cache</code> or a short CDN lifetime, and keep old assets on the server for a while after a release. And the opposite: if a hashed file has a <strong>short lifetime</strong>, you pay for revalidation on a file that can never change.
 </p>
 
 <h3 id="s4-http-cdn">CDN caching behaviour</h3>
@@ -1630,7 +1646,7 @@ sequenceDiagram
   <figcaption>Common Vary values, their effect on the cache and advice</figcaption>
 </figure>
 <p>
-  The trade-off is always <strong>hit ratio against correctness</strong>. Every header you vary on multiplies the copies, and a header with many values (<code>User-Agent</code>, <code>Cookie</code>) can reduce the hit ratio to nearly zero. If you serve different content to different users, either put the difference in the URL, or mark the response <code>private</code>, or keep the page the same and fetch the personal part separately.
+  <a class="figref" href="#f4-vary"></a> lists the common values. The trade-off is always <strong>hit ratio against correctness</strong>. Every header you vary on multiplies the copies, and a header with many values (<code>User-Agent</code>, <code>Cookie</code>) can reduce the hit ratio to nearly zero. If you serve different content to different users, either put the difference in the URL, or mark the response <code>private</code>, or keep the page the same and fetch the personal part separately.
 </p>
 
 <h3 id="s4-http-reload">Reloads, the back button and how to debug the HTTP cache</h3>
@@ -2101,20 +2117,20 @@ stateDiagram-v2
 
 <h3 id="s4-keys-pagination">Cache keys and pagination</h3>
 <p>
-  The <strong>key</strong> is the identity of a cached result, so getting it right is most of the design. A good key lists every input that changes the answer, in a stable form: <code>['todos', { status: 'open', page: 2 }]</code>. The same inputs in a different property order must give the same key, and invalidating by a <em>prefix</em> (<code>['todos']</code>) must clear every variation. The script does both: hashing sorts object properties, and a prefix invalidation removed all <code>todos</code> keys and left the <code>user</code> key.
+  The <strong>key</strong> is the identity of a cached result, so getting it right is most of the design. A good key lists every input that changes the answer, in a stable form: <code>['todos', { status: 'open', page: 2 }]</code>. The same inputs in a different property order must give the same key, and invalidating by a <em>prefix</em> (<code>['todos']</code>) must clear every variation. <a class="figref" href="#f4-keys"></a> shows the hierarchy. The script does both: hashing sorts object properties, and a prefix invalidation removed all <code>todos</code> keys and left the <code>user</code> key.
 </p>
 <figure class="diagram" id="f4-keys">
   <pre class="mermaid">
-flowchart TB
-  A["Key: todos"] -->|"prefix"| B["todos, list, status open, page 1"]
-  A -->|"prefix"| C["todos, list, status open, page 2"]
-  A -->|"prefix"| D["todos, detail, 7"]
-  E["Key: user, 1"] -->|"separate"| F["Untouched when todos is invalidated"]
+  flowchart LR
+    A["Key: todos"] -->|"prefix"| B["List: open, page 1"]
+    A -->|"prefix"| C["List: open, page 2"]
+    A -->|"prefix"| D["Detail: 7"]
+    E["Key: user, 1"] -->|"separate"| F["Untouched by todos"]
   </pre>
   <figcaption>A key hierarchy: invalidating a prefix clears every list and detail under it</figcaption>
 </figure>
 <p>
-  <strong>Pagination</strong> adds a second question: how does each page relate to the data when it changes? With <strong>offset pagination</strong> ("items 5 to 9") a page is a position in a moving list. If a new item is added after you loaded page 1, page 2 now starts one item earlier, so the last item of page 1 appears again. In the script, item 8 appeared on both pages. With <strong>cursor pagination</strong> ("items after id 8") the next page continues from the last item you have, so there is no duplicate or gap. Use cursors for feeds and infinite scroll, and offsets only when jumping to page N is a requirement and the data changes slowly. Infinite queries store all the pages under one key, and invalidating them refetches every page, so cap how many pages are kept.
+  <strong>Pagination</strong> adds a second question: how does each page relate to the data when it changes? With <strong>offset pagination</strong> ("items 5 to 9") a page is a position in a moving list. If a new item is added after you loaded page 1, page 2 now starts one item earlier, so the last item of page 1 appears again. In the script, item 8 appeared on both pages. With <strong>cursor pagination</strong> ("items after id 8") the next page continues from the last item you have, so there is no duplicate or gap. <a class="figref" href="#f4-pagination"></a> compares them. Use cursors for feeds and infinite scroll, and offsets only when jumping to page N is a requirement and the data changes slowly. Infinite queries store all the pages under one key, and invalidating them refetches every page, so cap how many pages are kept.
 </p>
 <figure class="diagram" id="f4-pagination">
   <table class="stack">
@@ -2305,11 +2321,11 @@ flowchart TB
 </p>
 <figure class="diagram" id="f4-flow">
   <pre class="mermaid">
-flowchart LR
-  V["View"] -->|"dispatches an action"| R["Reducer"]
-  R -->|"returns new state"| S["Store"]
-  S -->|"notifies subscribers"| V
-  E["Effect or request"] -->|"dispatches the result"| R
+  flowchart TB
+    V["View"] -->|"dispatches an action"| R["Reducer"]
+    R -->|"returns new state"| S["Store"]
+    S -->|"notifies subscribers"| V
+    E["Effect or request"] -->|"dispatches the result"| R
   </pre>
   <figcaption>Unidirectional data flow: action, reducer, store, view, and back</figcaption>
   <p class="credit">Concept: the one-way data flow described in the Redux documentation ("Redux Fundamentals" and the data flow diagram). Redrawn from scratch, no image copied.</p>
@@ -2361,12 +2377,12 @@ flowchart LR
 </p>
 <figure class="diagram" id="f4-selector-flow">
   <pre class="mermaid">
-flowchart LR
-  S["State: todos and filter"] -->|"inputs"| M{"Inputs changed since last call?"}
-  M -->|"no"| P["Return the previous result"]
-  M -->|"yes"| C["Recompute the visible todos"]
-  C -->|"remember the result"| P
-  P -->|"same reference"| V["Component skips re-render"]
+  flowchart TB
+    S["State: todos and filter"] -->|"inputs"| M{"Inputs changed?"}
+    M -->|"no"| P["Return the previous result"]
+    M -->|"yes"| C["Recompute the visible todos"]
+    C -->|"remember the result"| P
+    P -->|"same reference"| V["Component skips re-render"]
   </pre>
   <figcaption>A memoized selector: recompute only when its inputs changed</figcaption>
 </figure>
@@ -2650,7 +2666,7 @@ sequenceDiagram
 
 <h3 id="s4-int-checklist">One-page decision checklist</h3>
 <p>
-  Run this list over any new screen or any design question. Each line is one decision you should be able to state.
+  Run the list in <a class="figref" href="#f4-checklist"></a> over any new screen or any design question. Each line is one decision you should be able to state.
 </p>
 <figure class="diagram" id="f4-checklist">
   <table class="stack">

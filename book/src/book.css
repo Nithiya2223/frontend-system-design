@@ -284,6 +284,9 @@ a.figref { font-weight: 700; }
 /* Layer stacks and comparison grids drawn as tables inside a figure */
 figure.diagram table.stack { margin: 0 auto; font-size: 10pt; text-align: left; }
 figure.diagram table.stack td, figure.diagram table.stack th { padding: 1.6mm 2.4mm; }
+figure.diagram table.stack.wide { width: 100%; table-layout: fixed; font-size: 8pt; line-height: 1.3; }
+figure.diagram table.stack.wide td, figure.diagram table.stack.wide th { padding: 1mm 1.2mm; overflow-wrap: anywhere; hyphens: auto; }
+figure.diagram table.stack.wide code { font-size: 7pt; padding: 0 0.3mm; overflow-wrap: normal; }
 figure.diagram table.stack td.n { width: 10mm; text-align: center; font-weight: 700; }
 figure.diagram table.stack tr.mark td { background: #e6e6e6; }
 figure.diagram table.stack td.span { text-align: center; font-weight: 700; background: #fff; }

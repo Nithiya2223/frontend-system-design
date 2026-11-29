@@ -97,3 +97,4 @@ Do all of these before reporting a chapter finished.
 - **Concept credit.** When a diagram idea comes from a public source, add `<p class="credit">Concept: ...; redrawn from scratch, no image copied.</p>` after the figcaption, and list it in `SOURCES.md`. Do not embed images unless the license is clearly CC BY, CC BY-SA or public domain.
 - **Wide fan-outs** in flowcharts use `flowchart LR` and short labels, so text stays at 8 pt or more.
 - **Long code lines.** A code file of 30 lines or fewer must also fit on one printed page after wrapping, so keep lines under about 100 characters.
+- **Wide tables.** A table in a figure with more than about six columns needs `class="stack wide"` (fixed layout, 8 pt). Chrome shrinks the **whole document** when any element is wider than the 612 px text column, which makes every page of every chapter smaller. The build now fails when the content is wider than the column, and names the widest element.
