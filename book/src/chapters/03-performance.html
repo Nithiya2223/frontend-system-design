@@ -1758,3 +1758,342 @@ stateDiagram-v2
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 3.9 -->
+<h2 id="s3-patterns">Rendering patterns: CSR, SSR, SSG, ISR, streaming and islands</h2>
+<p class="overview">Where and when a page's HTML is produced decides how fast the user sees content, how fast it responds, and what it costs to run. This topic explains each pattern from the request to the first interaction, shows measured differences on one demo page, and ends with a table and a flowchart for choosing. Framework-specific detail is deliberately light, because the trade-offs are the same in Angular, React, Vue and others.</p>
+
+<h3 id="s3-csr">Client-side rendering (CSR)</h3>
+<p>
+  In <strong>client-side rendering</strong> the server sends an almost empty HTML file and a JavaScript bundle. The browser downloads and runs the bundle, which calls an API, and only then draws the content (<a class="figref" href="#f3-csr-seq"></a>). The server is cheap, because it only serves static files, and navigation after the first load can be very quick. A standard Angular or React single-page app without server rendering works this way.
+</p>
+<figure class="diagram" id="f3-csr-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant B as Browser
+  participant C as CDN
+  participant A as API
+  B->>C: Request the page
+  C-->>B: Empty shell and script tag
+  B->>C: Request the bundle
+  C-->>B: The JavaScript bundle
+  Note over B: Parse and run the bundle
+  B->>A: Request the data
+  A-->>B: The data
+  Note over B: Render, content appears
+  </pre>
+  <figcaption>Client-side rendering: content appears only after the bundle runs and the data arrives</figcaption>
+  <p class="credit">Concept: the rendering pattern descriptions on patterns.dev and web.dev's "Rendering on the Web". Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The cost is a <strong>chain</strong>: shell, then bundle, then data, then render, and the user sees a blank page or a spinner until the end. That hurts LCP, especially on slow phones where running a large bundle takes seconds. Search engines can render JavaScript, but it is a second, slower step, and other crawlers and link previews often see only the empty shell (VERIFY current crawler behaviour). CSR still fits well for apps behind a login, such as dashboards and internal tools, where there is no SEO need and users return often. Make it faster by keeping the shell and critical bundle small, preloading the API call, and splitting code by route.
+</p>
+
+<h3 id="s3-ssr">Server-side rendering (SSR) and hydration</h3>
+<p>
+  With <strong>server-side rendering</strong> the server builds the HTML for each request, so the browser receives real content in the first response (<a class="figref" href="#f3-ssr-seq"></a>). The user can read it as soon as it arrives, search engines and link previews see it, and the LCP element is already in the document. The price is a later first byte, because the server waits for data and renders before it can reply, and a server that runs on every request.
+</p>
+<figure class="diagram" id="f3-ssr-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant B as Browser
+  participant S as App server
+  participant D as Data source
+  B->>S: Request the page
+  S->>D: Fetch the data
+  D-->>S: The data
+  Note over S: Render to HTML
+  S-->>B: Complete HTML
+  Note over B: Content is visible
+  B->>S: Request the bundle
+  S-->>B: The JavaScript bundle
+  Note over B: Hydrate, now interactive
+  </pre>
+  <figcaption>Server-side rendering: content first, interactivity after hydration</figcaption>
+</figure>
+<p>
+  The HTML is only a picture until JavaScript attaches to it. <strong>Hydration</strong> is that step: the browser downloads the same components, runs them to rebuild their state, and attaches event handlers to the existing markup. It is costly in three ways. The components run twice (once on the server and once in the browser). The data usually travels twice, as HTML and as embedded JSON. And until hydration finishes the page <em>looks</em> ready but ignores taps, which users experience as a broken page and which shows up as poor INP. Hydration mismatches, where server and client output differ, cause bugs and extra work. Angular supports this as server rendering with hydration in recent versions, including deferred loading with <code>@defer</code> (VERIFY the version and stability of incremental hydration).
+</p>
+
+<h3 id="s3-ssg">Static site generation (SSG) and incremental static regeneration (ISR)</h3>
+<p>
+  <strong>Static site generation</strong> renders pages once, at build time, into plain HTML files that a CDN serves. Time to first byte is as low as it gets, the server does no work per request, and the site is resilient and cheap. The limits are freshness (a page is as new as the last build) and build time, which grows with the number of pages. Marketing pages, documentation, blogs and catalogues that change rarely are ideal.
+</p>
+<p>
+  <strong>Incremental static regeneration</strong> keeps the speed and adds freshness. A page is served from the cache, and when it is older than a chosen interval the next request still gets the cached copy while a new one is built in the background, which is the stale-while-revalidate idea from <a class="secref" href="#s3-swr"></a> applied to whole pages. Many frameworks also offer on-demand revalidation, where a content change purges a page at once (<a class="figref" href="#f3-isr-flow"></a>). The trade-off is that one visitor can see an out-of-date page, and a page that was never built needs a first render.
+</p>
+<figure class="diagram" id="f3-isr-flow">
+  <pre class="mermaid">
+flowchart TB
+  R["Request for a page"] -->|"look in the cache"| C{"Copy exists?"}
+  C -->|"no"| B["Render now, store, send"]
+  C -->|"yes"| F{"Still fresh?"}
+  F -->|"yes"| S["Send the cached copy"]
+  F -->|"no, too old"| T["Send the cached copy"]
+  T -->|"in the background"| N["Render a new copy and store it"]
+  </pre>
+  <figcaption>Incremental static regeneration: serve the cache, rebuild in the background when stale</figcaption>
+</figure>
+
+<h3 id="s3-streaming">Streaming SSR and selective hydration</h3>
+<p>
+  Plain SSR is all or nothing: nothing is sent until the slowest data has arrived. <strong>Streaming SSR</strong> sends the HTML in pieces. The shell and the fast parts go out at once, a placeholder marks each slow part, and the server streams the finished piece when its data is ready (<a class="figref" href="#f3-stream-seq"></a>). The first byte is early and the user sees content sooner. In React this is built on <code>Suspense</code> boundaries, and other frameworks have equivalents. The key rule for LCP: if the LCP element is in the slow part, streaming does not help it, so put the hero in the early chunk.
+</p>
+<figure class="diagram" id="f3-stream-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant B as Browser
+  participant S as App server
+  participant D as Slow data
+  B->>S: Request the page
+  S-->>B: Shell and fast parts at once
+  Note over B: First content is visible
+  S->>D: Fetch the slow part
+  D-->>S: The slow data
+  S-->>B: The slow part as a late chunk
+  Note over B: The placeholder is replaced
+  </pre>
+  <figcaption>Streaming SSR: the first byte does not wait for the slowest data</figcaption>
+</figure>
+<p>
+  <strong>Selective hydration</strong> is the matching idea for the client. Each boundary can hydrate on its own, so a heavy comment section does not block the buy button, and if the user taps a part that has not hydrated yet, the framework hydrates that part first. Streaming costs more complexity (error handling after the status line is sent, caching, buffering proxies that hold back chunks) and does not remove hydration, only reorders it.
+</p>
+
+<h3 id="s3-islands">Islands, partial hydration and React Server Components</h3>
+<p>
+  The next idea is to ship JavaScript <em>only for the parts that need it</em>. Most of a content page is static text and images. In the <strong>islands architecture</strong> the page is static HTML, and each interactive widget (a search box, a cart button) is an "island" with its own small script that hydrates alone, often when it scrolls into view or the browser is idle (<a class="figref" href="#f3-islands"></a>). Astro and Fresh are built on it. <strong>Partial</strong> and <strong>progressive hydration</strong> are the same direction: hydrate less, and later.
+</p>
+<figure class="diagram" id="f3-islands">
+  <pre class="mermaid">
+flowchart TB
+  P["Server-rendered page"] -->|"static HTML, no script"| H["Header, article text, footer"]
+  P -->|"small script, hydrates when visible"| I1["Island: search box"]
+  P -->|"small script, hydrates on idle"| I2["Island: cart button"]
+  P -->|"small script, hydrates on click"| I3["Island: comments"]
+  </pre>
+  <figcaption>Islands: static HTML everywhere, scripts only where interaction is needed</figcaption>
+  <p class="credit">Concept: the islands architecture as described on patterns.dev and in Astro's documentation. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  <strong>React Server Components (RSC)</strong> take it a step further. A server component runs only on the server, can read the database directly, and its code is never sent to the browser. Its output is streamed as a serialised tree, and only components marked as client components ship JavaScript and hydrate. The benefits are a smaller bundle (the markdown library used to render an article stays on the server), data fetching next to the component, and less hydration work. The constraints are real: server components cannot use state, effects or browser APIs, you need a framework and bundler that support them (Next.js App Router is the main one), and the mental model of where code runs is new to many teams. A related idea, <strong>resumability</strong> (Qwik), serialises the page's state so the browser continues instead of replaying components (VERIFY maturity). <a class="figref" href="#f3-hydration-compare"></a> compares the approaches.
+</p>
+<figure class="diagram" id="f3-hydration-compare">
+  <table class="stack">
+    <thead><tr><th>Approach</th><th>What hydrates</th><th>JavaScript to the browser</th><th>Main cost</th></tr></thead>
+    <tbody>
+      <tr><td>Full hydration</td><td>The whole page, at once</td><td>All components</td><td>Long task, a page that looks ready but is not</td></tr>
+      <tr><td>Selective or progressive</td><td>Parts, in priority order</td><td>All components, loaded gradually</td><td>Complexity, boundaries to design</td></tr>
+      <tr><td>Islands</td><td>Interactive widgets only</td><td>Only the islands</td><td>Cross-island state sharing is harder</td></tr>
+      <tr><td>Server components</td><td>Client components only</td><td>Client components, not server ones</td><td>New mental model, framework lock-in</td></tr>
+      <tr><td>Resumability</td><td>Nothing up front, code on interaction</td><td>Small loader, then code on demand</td><td>Different framework and tooling (VERIFY)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Hydration approaches compared by what they run and send</figcaption>
+</figure>
+
+<h3 id="s3-choose-pattern">Comparing the patterns and choosing one</h3>
+<p>
+  The patterns trade the same three things: <em>when</em> the work happens (build, request, browser), <em>who</em> pays for it (your server or the user's phone), and <em>how fresh</em> the result is. <a class="figref" href="#f3-patterns-timeline"></a> shows the user's view for each, with illustrative times on a mid-range phone: how long the page is blank, when content appears, and when it responds. Use it to see the shape, since the real numbers depend on your app.
+</p>
+<figure class="diagram" id="f3-patterns-timeline">
+  <svg class="fig" viewBox="0 0 600 292" role="img" aria-labelledby="f3-patterns-t">
+    <title id="f3-patterns-t">Illustrative timelines of five rendering patterns showing when the page is blank, shows a placeholder, shows content, and is interactive</title>
+    <defs>
+      <pattern id="p-hatch2" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#000" stroke-width="1.4"/></pattern>
+    </defs>
+    <!-- axis: 150 px per second from x=110 -->
+    <g font-size="12" font-weight="bold">
+      <text x="4" y="46">CSR</text><text x="4" y="86">SSR</text><text x="4" y="126">SSG or ISR</text><text x="4" y="166">Streaming SSR</text><text x="4" y="206">Islands</text>
+    </g>
+    <!-- CSR -->
+    <rect x="110" y="30" width="60" height="22" fill="url(#p-hatch2)" stroke="#000"/>
+    <rect x="170" y="30" width="225" height="22" fill="#ddd" stroke="#000"/>
+    <rect x="395" y="30" width="165" height="22" fill="#000" stroke="#000"/>
+    <!-- SSR -->
+    <rect x="110" y="70" width="150" height="22" fill="url(#p-hatch2)" stroke="#000"/>
+    <rect x="260" y="70" width="180" height="22" fill="#888" stroke="#000"/>
+    <rect x="440" y="70" width="120" height="22" fill="#000" stroke="#000"/>
+    <!-- SSG -->
+    <rect x="110" y="110" width="45" height="22" fill="url(#p-hatch2)" stroke="#000"/>
+    <rect x="155" y="110" width="180" height="22" fill="#888" stroke="#000"/>
+    <rect x="335" y="110" width="225" height="22" fill="#000" stroke="#000"/>
+    <!-- Streaming -->
+    <rect x="110" y="150" width="60" height="22" fill="url(#p-hatch2)" stroke="#000"/>
+    <rect x="170" y="150" width="150" height="22" fill="#888" stroke="#000"/>
+    <rect x="320" y="150" width="240" height="22" fill="#000" stroke="#000"/>
+    <!-- Islands -->
+    <rect x="110" y="190" width="60" height="22" fill="url(#p-hatch2)" stroke="#000"/>
+    <rect x="170" y="190" width="45" height="22" fill="#888" stroke="#000"/>
+    <rect x="215" y="190" width="345" height="22" fill="#000" stroke="#000"/>
+    <!-- axis -->
+    <line x1="110" y1="224" x2="570" y2="224" stroke="#000" stroke-width="1.5"/>
+    <g font-size="12" text-anchor="middle">
+      <line x1="110" y1="224" x2="110" y2="230" stroke="#000"/><text x="110" y="244">0 s</text>
+      <line x1="260" y1="224" x2="260" y2="230" stroke="#000"/><text x="260" y="244">1 s</text>
+      <line x1="410" y1="224" x2="410" y2="230" stroke="#000"/><text x="410" y="244">2 s</text>
+      <line x1="560" y1="224" x2="560" y2="230" stroke="#000"/><text x="560" y="244">3 s</text>
+    </g>
+    <!-- legend -->
+    <g font-size="10">
+      <rect x="10" y="262" width="16" height="12" fill="url(#p-hatch2)" stroke="#000"/><text x="30" y="272">blank page</text>
+      <rect x="110" y="262" width="16" height="12" fill="#ddd" stroke="#000"/><text x="130" y="272">placeholder only</text>
+      <rect x="235" y="262" width="16" height="12" fill="#888" stroke="#000"/><text x="255" y="272">content, not yet interactive</text>
+      <rect x="425" y="262" width="16" height="12" fill="#000" stroke="#000"/><text x="445" y="272">interactive</text>
+    </g>
+  </svg>
+  <figcaption>What the user sees over time with each pattern (illustrative times, not measured data)</figcaption>
+  <p class="credit">Concept: the rendering comparison in web.dev's "Rendering on the Web" and the pattern guides on patterns.dev. Redrawn from scratch with invented times.</p>
+</figure>
+<p>
+  The measured demo below makes the same point with a real browser. One product page is delivered six ways, with a simulated 300 ms database call and a 200 ms bundle download, so only <em>when</em> the wait happens differs. <a class="figref" href="#f3-patterns-measured"></a> has the results. Remember that these are local, simulated numbers: the order and the gaps matter, not the values.
+</p>
+<figure class="diagram" id="f3-patterns-measured">
+  <table class="stack">
+    <thead><tr><th>Pattern</th><th>TTFB</th><th>First paint</th><th>Name visible</th><th>Reviews visible</th></tr></thead>
+    <tbody>
+      <tr><td>CSR</td><td>3 ms</td><td>32 ms</td><td>522 ms</td><td>522 ms</td></tr>
+      <tr><td>SSR</td><td>302 ms</td><td>320 ms</td><td>309 ms</td><td>309 ms</td></tr>
+      <tr><td>SSG</td><td>2 ms</td><td>20 ms</td><td>9 ms</td><td>9 ms</td></tr>
+      <tr><td>ISR (warm)</td><td>2 ms</td><td>24 ms</td><td>10 ms</td><td>10 ms</td></tr>
+      <tr><td>Streaming SSR</td><td>1 ms</td><td>24 ms</td><td>7 ms</td><td>303 ms</td></tr>
+      <tr><td>Islands (SSR page, one script)</td><td>303 ms</td><td>324 ms</td><td>311 ms</td><td>311 ms</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Measured on a local demo: when a user can first see the content (median of three runs, simulated delays)</figcaption>
+</figure>
+<p>
+  Read it like this. CSR responds at once but shows no content for about 520 ms, because of the chain of bundle then data. SSR shows everything together after the server's 300 ms. SSG and warm ISR are fastest because the work was done earlier. Streaming has the earliest first content (the name at about 7 ms) and shows the slow reviews when they arrive, at about 303 ms, which is the same as SSR for that part but a better experience for the rest. The islands page here is server rendered, so it inherits the SSR first byte, and its advantage is the tiny amount of script, which this demo does not measure. Hydration cost and INP need a real framework, so test those on your own app.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/rendering-patterns/server.js"></code></pre>
+<pre><code class="language-javascript" data-src="03-performance/rendering-patterns/measure.js"></code></pre>
+<p>
+  <a class="figref" href="#f3-patterns-matrix"></a> puts the patterns against the criteria that interviewers ask about, and <a class="figref" href="#f3-pattern-decision"></a> turns it into a decision. Many real sites mix patterns by route: static marketing pages, server-rendered or streamed product pages, and a client-rendered account area.
+</p>
+<figure class="diagram" id="f3-patterns-matrix">
+  <table class="stack">
+    <thead><tr><th>Pattern</th><th>TTFB</th><th>LCP</th><th>INP</th><th>SEO</th><th>Server cost</th><th>Complexity</th><th>Freshness</th></tr></thead>
+    <tbody>
+      <tr><td>CSR</td><td>Fast</td><td>Slow</td><td>Depends on bundle</td><td>Weaker</td><td>Low</td><td>Low</td><td>Live</td></tr>
+      <tr><td>SSR</td><td>Slower</td><td>Good</td><td>Hydration risk</td><td>Strong</td><td>High</td><td>Medium</td><td>Live</td></tr>
+      <tr><td>SSG</td><td>Fastest</td><td>Good</td><td>Hydration risk</td><td>Strong</td><td>Lowest</td><td>Low</td><td>Last build</td></tr>
+      <tr><td>ISR</td><td>Fastest on a hit</td><td>Good</td><td>Hydration risk</td><td>Strong</td><td>Low</td><td>Medium</td><td>Stale within an interval</td></tr>
+      <tr><td>Streaming SSR</td><td>Fast</td><td>Good if the hero is early</td><td>Better than full hydration</td><td>Strong</td><td>High</td><td>High</td><td>Live</td></tr>
+      <tr><td>Islands</td><td>As its base</td><td>Good</td><td>Best</td><td>Strong</td><td>Low to high</td><td>Medium</td><td>As its base</td></tr>
+      <tr><td>Server components</td><td>Like SSR</td><td>Good</td><td>Better, less JS</td><td>Strong</td><td>High</td><td>High</td><td>Live</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Rendering patterns compared on the criteria that decide the choice</figcaption>
+</figure>
+<figure class="diagram" id="f3-pattern-decision">
+  <pre class="mermaid">
+flowchart TB
+  A["A new page or route"] -->|"ask"| B{"Same for every visitor?"}
+  B -->|"yes"| C{"How often does it change?"}
+  C -->|"rarely"| D["SSG"]
+  C -->|"minutes or hours"| E["ISR or SSG with purge"]
+  C -->|"every request"| F["SSR with CDN cache and SWR"]
+  B -->|"no"| G{"Needs SEO or fast first view?"}
+  G -->|"no, behind a login"| H["CSR with a fast shell"]
+  G -->|"yes"| I{"Slow data on the page?"}
+  I -->|"yes"| J["Streaming SSR"]
+  I -->|"no"| K["SSR with less client JS"]
+  </pre>
+  <figcaption>A decision path for choosing a rendering pattern per route</figcaption>
+</figure>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Compare CSR, SSR, SSG and ISR. How do you choose?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> They differ in when the HTML is produced. I choose per route by looking at how personal the content is, how often it changes, and whether it needs SEO and a fast first view.</p>
+<ul>
+  <li><strong>CSR:</strong> the browser builds the page from a bundle and an API call. Cheap server and fast later navigation, but a slow first view and weaker SEO.</li>
+  <li><strong>SSR:</strong> the server builds HTML per request. Good LCP and SEO, live data, but a slower first byte and a server cost that grows with traffic.</li>
+  <li><strong>SSG:</strong> HTML is built once and served from a CDN. Fastest and cheapest, as fresh as the last build.</li>
+  <li><strong>ISR:</strong> SSG plus background regeneration after an interval or on demand. Fast with bounded staleness.</li>
+</ul>
+<p><strong>How I choose.</strong> The same for everyone and rarely changing: SSG. Same for everyone and changing often: ISR, or SSR behind a CDN with stale-while-revalidate. Personalised and SEO-relevant: SSR or streaming, with the personal part fetched on the client or streamed in. Behind a login with no SEO: CSR with a lean shell.</p>
+<p><strong>Mixing.</strong> One product mixes them: static marketing pages, streamed product pages, a CSR dashboard. In my demo the product name appeared after 522 ms with CSR, 309 ms with SSR, and 9 ms with SSG, with the same data.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Does SSR always beat CSR? (No. It moves work to your server and delays the first byte, and hydration can make INP worse.)</li>
+  <li>How do you personalise a static page? (Static shell, then fetch the personal part on the client, or use edge logic.)</li>
+  <li>How does Googlebot treat CSR? (It can render JavaScript, but later and less reliably, so critical content should be in the HTML. VERIFY.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What is hydration, what does it cost, and how do you reduce it?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Hydration is when the browser attaches event handlers and component state to HTML that the server already rendered. It makes the page interactive, and it is expensive because the work is repeated.</p>
+<p><strong>The costs.</strong></p>
+<ul>
+  <li><strong>Duplicated work:</strong> components run on the server and again in the browser.</li>
+  <li><strong>Duplicated data:</strong> the same data is in the HTML and in a serialised blob.</li>
+  <li><strong>A long main-thread task:</strong> on a phone it can run for hundreds of milliseconds, so taps are ignored. That is the "looks ready but is not" gap, and it hurts INP and TBT.</li>
+  <li><strong>Mismatch bugs:</strong> server and client output that differ cause errors and re-rendering.</li>
+</ul>
+<p><strong>How to reduce it.</strong></p>
+<ol>
+  <li>Send less JavaScript to hydrate: split code, drop unused libraries.</li>
+  <li>Hydrate selectively or progressively, so important parts and parts the user touches go first.</li>
+  <li>Use islands or server components so static parts never hydrate.</li>
+  <li>Defer below-the-fold or rarely used components until visible or idle.</li>
+  <li>Yield during long hydration so input can be handled.</li>
+</ol>
+<p><strong>Trade-off.</strong> Each step adds architectural complexity. I measure first: INP and long tasks from field data tell me whether hydration is actually the bottleneck.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How does Angular handle this? (Server rendering with hydration reuses the server DOM instead of rebuilding it. Deferred blocks reduce initial work. VERIFY version details.)</li>
+  <li>What is a hydration mismatch? (Server and client render different output, for example from <code>Date.now()</code> or <code>window</code> checks.)</li>
+  <li>Does hydration affect LCP? (Rarely, since content is already visible. It mostly affects INP and TBT.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. What is streaming SSR, and what problem does it solve?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Streaming SSR sends HTML in chunks, so the server does not wait for the slowest data before it sends anything. It fixes the "all or nothing" delay of plain SSR.</p>
+<ul>
+  <li><strong>How it works:</strong> the shell and fast parts go out at once. Each slow part is a placeholder, and when its data arrives the server streams the finished HTML and a small script that swaps it in.</li>
+  <li><strong>Selective hydration:</strong> each suspended boundary hydrates independently, and the part the user touches is prioritised.</li>
+  <li><strong>Result:</strong> an early TTFB and first paint, and slow content appearing as it is ready. In my demo the product name was visible at about 7 ms, and the slow reviews at about 303 ms, against 309 ms for both under plain SSR.</li>
+</ul>
+<p><strong>Limits and risks.</strong></p>
+<ul>
+  <li>It does not help an LCP element that sits in the slow part. Put the hero in the first chunk.</li>
+  <li>The status code and headers are sent first, so an error in a later chunk cannot change them. You need an error boundary and a fallback.</li>
+  <li>Some proxies and CDNs buffer the response, which cancels the benefit. Test through your real stack.</li>
+  <li>Layout shifts if placeholders do not reserve the right size.</li>
+  <li>Caching is harder than for a complete HTML file.</li>
+</ul>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How does it differ from lazy loading a component on the client? (Streaming renders it on the server and keeps it in the HTML for SEO. Lazy loading waits for client JavaScript.)</li>
+  <li>How do crawlers see streamed content? (Generally the complete document, VERIFY for your target crawlers.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. Design the rendering strategy for an e-commerce site.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Choose per page type, with the goal that product and listing pages are fast and searchable, and that personal pages stay lean.</p>
+<ul>
+  <li><strong>Home and campaign pages:</strong> SSG or ISR from a CMS, with on-demand purge when marketing publishes.</li>
+  <li><strong>Category listings:</strong> ISR with a short interval. Filters and sorting run on the client, using URL parameters so results can be shared and indexed where needed.</li>
+  <li><strong>Product pages:</strong> ISR or SSR with a CDN cache for the stable part (title, images, description, structured data). Price and stock are volatile, so fetch them on the client or stream them, to keep the cached page shareable.</li>
+  <li><strong>Cart, checkout, account:</strong> CSR or SSR without caching, behind a login, with a small bundle. No SEO needed. Protect with security headers from Chapter 2.</li>
+</ul>
+<p><strong>Performance decisions.</strong> Preload the LCP image and serve it in a modern format at the right size. Use islands or server components for interactive widgets, such as the gallery and the add-to-cart button, so most of the page ships no JavaScript. Keep third-party scripts off the critical path.</p>
+<p><strong>Measure and guard.</strong> Track field LCP and INP by page type, and set a budget in CI. Watch cache hit rate at the CDN, because a poor hit rate turns the cheap pattern into the expensive one.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What about flash sales with a sudden traffic spike? (Static or cached pages absorb it. Dynamic parts need a rate limit and a queue.)</li>
+  <li>How do you keep stock accurate? (Never from a cached copy at checkout. Re-check on the server when ordering.)</li>
+  <li>How would you A/B test without layout shift? (Decide at the edge or server before rendering, not by swapping after load.)</li>
+</ul>
+</div>
+</div>
