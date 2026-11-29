@@ -21,15 +21,17 @@
     },
     {
       "number": 4,
-      "title": "Client-Side Storage and Caching",
-      "slug": "client-storage-caching",
-      "status": "planned"
+      "title": "Database and Caching",
+      "slug": "database-caching",
+      "status": "done",
+      "note": "Covers client storage, HTTP and service worker caching, API caching, normalization and a state management introduction (4.12)."
     },
     {
       "number": 5,
       "title": "State Management",
       "slug": "state-management",
-      "status": "planned"
+      "status": "planned",
+      "note": "Topic 4.12 already covers local, global, server and URL state, stores, selectors and persistence. Make this chapter library-level depth (Redux Toolkit, NgRx, signals, Zustand) or merge it."
     },
     {
       "number": 6,

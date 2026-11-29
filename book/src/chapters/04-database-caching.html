@@ -1,0 +1,898 @@
+<h1>Chapter 4: Database and Caching</h1>
+
+<h2 class="part">Chapter at a glance</h2>
+
+<ol>
+  <li>Every piece of data has a <strong>home</strong>: the server database, a cache close to the user, or the browser. Choosing the home is a design decision about <strong>size, lifetime, sensitivity, sharing and freshness</strong>.</li>
+  <li>A request can be answered by <strong>memory, a service worker, the browser HTTP cache, a CDN, a server cache, or the database</strong>. The closer the answer, the faster it is, and the harder it is to keep correct.</li>
+  <li>The browser offers five stores. <strong>Cookies</strong> travel to the server. <strong>localStorage</strong> and <strong>sessionStorage</strong> are small and synchronous. <strong>IndexedDB</strong> holds large structured data. The <strong>Cache API</strong> holds responses.</li>
+  <li>Most real bugs are about <strong>invalidation and duplication</strong>: a stale list, two copies of one user that disagree, an update that missed a tab. Normalized data, clear cache keys and one owner per piece of data prevent most of them.</li>
+  <li>In an interview, state the data, say where each part lives and why, say how it stays fresh, and say what happens when it is wrong or the network is gone.</li>
+</ol>
+
+<table>
+  <caption>Key terms</caption>
+  <thead><tr><th>Term</th><th>Meaning in one line</th></tr></thead>
+  <tbody>
+    <tr><td>Cache hit / miss</td><td>The wanted data is found in the cache / it is not, so the slower source is used.</td></tr>
+    <tr><td>TTL</td><td>Time to live: how long a cached copy is allowed to be used.</td></tr>
+    <tr><td>Eviction</td><td>Removing entries when the cache is full, for example least recently used (LRU) first.</td></tr>
+    <tr><td>Invalidation</td><td>Declaring a cached copy out of date, so the next read fetches fresh data.</td></tr>
+    <tr><td>Stale data</td><td>A cached copy that no longer matches the source.</td></tr>
+    <tr><td>Validator</td><td>A tag such as an ETag that lets a cache ask "is my copy still current?" without downloading it again.</td></tr>
+    <tr><td>Normalization</td><td>Storing each fact once, with other records pointing to it by id.</td></tr>
+    <tr><td>Server state / client state</td><td>Data that lives on a server and is borrowed by the UI / data that exists only in the UI.</td></tr>
+    <tr><td>Origin</td><td>Scheme, host and port together. Browser storage is separated by origin.</td></tr>
+  </tbody>
+</table>
+
+<aside class="callout key-idea">
+  <p>Every example in this chapter has a runnable script. Node-only scripts are exact. Browser scripts drive headless Chromium with simulated delays, so treat their timings as direction and rough size. Header tables are in Chapter 1, storage security in Chapter 2 and the first look at caching strategy in Chapter 3. This chapter links to them and goes deeper where the database and storage view needs it.</p>
+</aside>
+
+<h2 class="part newpage">Core concepts</h2>
+
+<!-- ======================================================================= 4.1 -->
+<h2 id="s4-intro">Introduction: the caching stack and where data should live</h2>
+<p class="overview">This topic explains why storage and caching decisions are a standard part of a frontend design interview, follows one request through every cache between the user and the database, and ends with a decision map for the question "where should this data live?". Later topics take each layer in turn.</p>
+
+<h3 id="s4-why">Why storage and caching come up in interviews</h3>
+<p>
+  A frontend does three jobs with data: it <strong>fetches</strong> it, <strong>holds</strong> it while the user works, and sometimes <strong>keeps</strong> it for next time. Each job has a cost and a failure. Fetching costs time and may fail on a bad network. Holding costs memory and can show something wrong. Keeping costs disk space and can expose private data on a shared device. Interviewers use storage and caching questions to see whether you understand those costs, because they decide how fast, how correct and how safe an app is. <a class="figref" href="#f4-prompts"></a> lists common prompts and what each one tests.
+</p>
+<figure class="diagram" id="f4-prompts">
+  <table class="stack">
+    <thead><tr><th>Typical prompt</th><th>What it is really testing</th></tr></thead>
+    <tbody>
+      <tr><td>"Design a news feed" or "design a chat app"</td><td>What lives in memory, what is saved locally, how a reopen is instant, and how new data merges with old</td></tr>
+      <tr><td>"The app must work offline"</td><td>A local database, a service worker, and a queue of writes that syncs later</td></tr>
+      <tr><td>"Users see old data after an update"</td><td>Cache lifetime, validators, hashed file names and invalidation</td></tr>
+      <tr><td>"Where do you keep the login token?"</td><td>The security trade-off between cookies, memory and web storage (see Chapter 2)</td></tr>
+      <tr><td>"The page is slow on repeat visits"</td><td>HTTP caching, CDN behaviour and what can be reused without a request</td></tr>
+      <tr><td>"Two parts of the screen show different values"</td><td>Normalization, one source of truth, and updates that reach every view</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Common storage and caching prompts, and the skill each one tests</figcaption>
+</figure>
+<p>
+  A good answer is never "use localStorage" or "use Redux". It names the data, its size, who may see it, how long it lives, and what happens when the copy is wrong. The rest of the chapter gives you the vocabulary and the numbers to do that.
+</p>
+
+<h3 id="s4-stack">The full caching stack: browser to CDN to server to database</h3>
+<p>
+  When a page asks for data, the request can be answered at several places, from nearest to farthest. <a class="figref" href="#f4-stack"></a> shows the path. Every layer that answers saves the time of all the layers behind it. Chapter 3 introduced the same idea from a speed view (<a class="secref" href="#s3-cache-layers"></a>). Here the view is wider: it includes the server and the database, and what each layer is allowed to hold.
+</p>
+<figure class="diagram" id="f4-stack">
+  <pre class="mermaid">
+flowchart TB
+  P["Page asks for data"] -->|"1"| M{"In-app memory?"}
+  M -->|"miss"| W{"Service worker cache?"}
+  W -->|"miss"| H{"Browser HTTP cache?"}
+  H -->|"miss"| C{"CDN edge cache?"}
+  C -->|"miss"| S{"Server cache such as Redis?"}
+  S -->|"miss"| D["Database"]
+  D -->|"result fills each layer on the way back"| P
+  </pre>
+  <figcaption>The caching stack: a request travels outward until some layer has the answer</figcaption>
+  <p class="credit">Concept: the layered HTTP caching description in MDN's HTTP caching guide and the cache-layer overview on web.dev. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  <a class="figref" href="#f4-layers-table"></a> gives each layer a few facts to remember. The latencies are orders of magnitude for a typical case and not promises: memory answers in microseconds, a local disk store in a few milliseconds, a nearby CDN in tens of milliseconds, and an origin server and database in tens to hundreds of milliseconds plus network time.
+</p>
+<figure class="diagram" id="f4-layers-table">
+  <table class="stack">
+    <thead><tr><th>Layer</th><th>Who controls it</th><th>Holds</th><th>Typical speed</th><th>How it is made fresh</th></tr></thead>
+    <tbody>
+      <tr><td>In-app memory</td><td>Your code</td><td>Query results, UI state</td><td>Microseconds</td><td>Stale time, invalidation after writes</td></tr>
+      <tr><td>Service worker cache</td><td>Your code</td><td>App shell, chosen API responses</td><td>Milliseconds</td><td>Versioned caches, strategies</td></tr>
+      <tr><td>Browser HTTP cache</td><td>Response headers</td><td>Any cacheable response</td><td>Milliseconds</td><td><code>Cache-Control</code>, validators, new URLs</td></tr>
+      <tr><td>CDN edge</td><td>Headers and CDN rules</td><td>Public responses shared by users</td><td>Tens of milliseconds</td><td><code>s-maxage</code>, purge, revalidation</td></tr>
+      <tr><td>Server cache (Redis)</td><td>Backend code</td><td>Query results, rendered fragments</td><td>Milliseconds on the server side</td><td>TTL, delete on write</td></tr>
+      <tr><td>Database</td><td>Backend</td><td>The source of truth</td><td>Milliseconds to seconds</td><td>Not a cache: it is the original</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The layers of the caching stack: who controls each one and how it stays fresh</figcaption>
+</figure>
+<p>
+  Two ideas follow from the stack. First, <strong>each layer can be wrong in its own way</strong>: a CDN can serve a page that changed a second ago, and a memory cache can show a list that another tab already edited. Second, the layers <strong>multiply</strong>: if the browser cache holds a response for a day and the CDN holds it for an hour, a purge at the CDN does not reach users who already have the copy. Design the lifetimes together, from the origin outward.
+</p>
+
+<h3 id="s4-where">A decision map: where should this data live?</h3>
+<p>
+  Most storage decisions can be made by asking five questions in order: <em>how sensitive is it, must the server see it on every request, is it shared by many users, must it survive a reload, and how big and structured is it?</em> <a class="figref" href="#f4-decision-map"></a> turns them into a path. The map gives a first answer. The sections on each store give the reasons and the exceptions.
+</p>
+<figure class="diagram" id="f4-decision-map">
+  <pre class="mermaid">
+flowchart TB
+  A["A piece of data"] -->|"first"| B{"Secret or credential?"}
+  B -->|"yes"| C["HttpOnly cookie or memory"]
+  B -->|"no"| D{"Server needs it on every request?"}
+  D -->|"yes"| E["Small cookie"]
+  D -->|"no"| F{"Shared public response?"}
+  F -->|"yes"| G["HTTP cache and CDN"]
+  F -->|"no"| H{"Needed after a reload?"}
+  H -->|"no"| I["Memory or sessionStorage"]
+  H -->|"yes"| J{"Large or structured?"}
+  J -->|"yes"| K["IndexedDB"]
+  J -->|"no"| L["localStorage"]
+  </pre>
+  <figcaption>A decision map for choosing where a piece of data should live</figcaption>
+</figure>
+<p>
+  Some examples. A theme preference is small, not secret and needed after reload, so <code>localStorage</code>, or a cookie if the server renders the page in that theme. A multi-step form draft that should vanish when the tab closes belongs in <code>sessionStorage</code> or memory. A session identifier is a credential, so an HttpOnly cookie. A product image or a hashed JavaScript file is a shared public response, so the HTTP cache and CDN. An offline mailbox of thousands of messages is large and structured, so IndexedDB. A list of search results that is only useful for the next few seconds stays in memory.
+</p>
+<p>
+  The map leaves out two layers on purpose. The server cache and database are decided by the backend, but a frontend developer should know what they do, because they decide how fresh an API answer can be (<a class="secref" href="#s4-overview"></a>).
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Walk me through the caching layers between a user and the database. What does each hold?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> From the user outward: in-app memory, a service worker cache, the browser HTTP cache, a CDN, a server-side cache such as Redis, and finally the database. Each layer holds what is safe to keep at its level, and the nearer it is to the user, the faster and the harder to invalidate.</p>
+<ul>
+  <li><strong>Memory:</strong> query results and UI state. Instant, gone on reload.</li>
+  <li><strong>Service worker cache:</strong> the app shell and chosen API responses, which makes offline and instant repeat loads possible.</li>
+  <li><strong>HTTP cache:</strong> any response the headers allow. Hashed assets for a long time, HTML revalidated.</li>
+  <li><strong>CDN:</strong> public responses shared by many users, kept near them.</li>
+  <li><strong>Server cache:</strong> expensive query results, protecting the database.</li>
+  <li><strong>Database:</strong> the source of truth, not a cache.</li>
+</ul>
+<p><strong>The rules.</strong> Never place personal data in a shared cache. Make assets immutable by hashing their names. Give every layer an invalidation story, and make lifetimes shrink toward the user, because a purge at the CDN cannot reach a copy already in a browser.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Which layer would you add first for a slow site? (Usually a CDN and correct headers, because they are cheap and help everyone.)</li>
+  <li>What happens if the CDN and browser lifetimes disagree? (Users keep the longer one, so a purge is not enough.)</li>
+  <li>Where is the most common bug? (Stale data after a write, because some layer was not invalidated.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do you decide where a piece of data should be stored on the client?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I ask five questions about the data and let the answers pick the store: sensitivity, whether the server needs it, whether it is shared, how long it must live, and its size and shape.</p>
+<ol>
+  <li><strong>Sensitive?</strong> Credentials go in an HttpOnly cookie or memory, never in web storage that any script can read.</li>
+  <li><strong>Needed by the server on each request?</strong> Only then a cookie, and keep it small, because it is sent every time.</li>
+  <li><strong>Public and shared?</strong> Let the HTTP cache and CDN hold it, with headers that fit its change rate.</li>
+  <li><strong>Must it survive a reload or a tab?</strong> No: memory. One tab: <code>sessionStorage</code>. Yes: a persistent store.</li>
+  <li><strong>Large or structured?</strong> Small flat values go in <code>localStorage</code>. Anything big, indexed, binary or queried goes in IndexedDB.</li>
+</ol>
+<p><strong>Then I check the failure cases.</strong> What if the quota is full or storage is blocked? What if the data is old after a release? What happens on logout or on a shared computer? A decision without answers to those is incomplete.</p>
+<p><strong>Example.</strong> A theme is a <code>localStorage</code> string. A cart that must follow the user is server state with a small local copy. An offline notes list is IndexedDB with a sync queue.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why not put everything in IndexedDB? (More code, async everywhere, and small values gain nothing from it.)</li>
+  <li>Where does a cart live for a guest who later logs in? (Local first, then merged with the server cart at login.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. What goes wrong with client-side storage and caching in real apps?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Data is stale, duplicated, lost, or exposed. Almost every incident is one of those four.</p>
+<ul>
+  <li><strong>Stale data:</strong> a cached list ignores a write, or a CDN serves an old page. Fix with explicit invalidation, validators and sensible lifetimes.</li>
+  <li><strong>Inconsistent copies:</strong> the same user is stored in three shapes, and one update reaches only one of them. Fix by normalizing and keeping one owner per fact.</li>
+  <li><strong>Lost data:</strong> the quota is full, private browsing blocks storage, the browser evicts a "best effort" store, or an old version fails to read new data. Fix with try and catch, versioned schemas and a way to rebuild from the server.</li>
+  <li><strong>Exposed data:</strong> a token in <code>localStorage</code> read by XSS, or one user's cached data shown to the next user of a shared device or a shared CDN cache. Fix with HttpOnly cookies, <code>private</code> caching and clearing stores on logout.</li>
+  <li><strong>Cross-tab surprises:</strong> one tab logs out and another keeps working. Fix with the <code>storage</code> event or <code>BroadcastChannel</code>.</li>
+</ul>
+<p><strong>What I do about it.</strong> Treat every cached copy as disposable, so any layer can be emptied without losing correctness. Version stored data. Put a lifetime on everything. Test the cold start, the offline start and the upgrade from an old version.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What should logout clear? (Memory, web storage and IndexedDB for that user, caches holding private responses, and the session cookie on the server.)</li>
+  <li>How do you test an upgrade? (Seed the store with the previous version's data and open the new build.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 4.2 -->
+<h2 id="s4-overview">Database and caching overview</h2>
+<p class="overview">Behind every API is a database, and in front of it sit caches. A frontend developer does not run either, but their rules shape what the UI can show, how fresh it is and how it fails. This topic covers the database types at a conceptual level, the database facts that matter to a frontend, the vocabulary of caching, the eviction policies, the three write patterns, and the stale-data problem.</p>
+
+<h3 id="s4-reldb">Relational and NoSQL databases at a conceptual level</h3>
+<p>
+  A <strong>relational database</strong> (PostgreSQL, MySQL) stores data in tables of rows and columns. Each fact lives in one place, and tables point to each other with keys. A question that spans tables is answered with a <strong>join</strong>. A schema fixes the shape, and <strong>transactions</strong> make several changes succeed or fail together. A <strong>NoSQL</strong> database gives up some of that for other strengths. A <strong>document</strong> store (MongoDB) keeps a nested record whole, so one read returns everything an object needs. A <strong>key-value</strong> store (Redis, DynamoDB) maps a key to a value with very fast access and little querying. <strong>Wide-column</strong> and <strong>graph</strong> stores serve huge write volumes and relationship-heavy queries. <a class="figref" href="#f4-db-types"></a> compares them.
+</p>
+<figure class="diagram" id="f4-db-types">
+  <table class="stack">
+    <thead><tr><th>Type</th><th>Shape of data</th><th>Strong at</th><th>Costs</th><th>Typical use</th></tr></thead>
+    <tbody>
+      <tr><td>Relational</td><td>Tables, rows, foreign keys</td><td>Joins, constraints, transactions, ad hoc queries</td><td>Scaling writes across machines is harder</td><td>Orders, accounts, anything with relationships</td></tr>
+      <tr><td>Document</td><td>Nested JSON-like records</td><td>One read per object, flexible schema</td><td>Copies of shared data, weak cross-document joins</td><td>Catalogues, profiles, content</td></tr>
+      <tr><td>Key-value</td><td>Key to opaque value</td><td>Very fast lookups, simple scaling</td><td>Query only by key</td><td>Sessions, caches, counters</td></tr>
+      <tr><td>Wide-column</td><td>Rows grouped by key, sparse columns</td><td>Huge write volume, time series</td><td>Limited query shapes, design around reads</td><td>Feeds, logs, metrics</td></tr>
+      <tr><td>Graph</td><td>Nodes and edges</td><td>Multi-step relationship queries</td><td>Smaller ecosystem, harder to scale out</td><td>Social graphs, recommendations</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Database types compared at a conceptual level</figcaption>
+</figure>
+<p>
+  The choice is rarely "SQL or NoSQL" in an absolute sense. It follows the <strong>access pattern</strong>: read by id and show everything at once suits a document, many different questions over linked data suit tables. The script stores the same order both ways. The relational version needs a join to read an order, and renaming a product changes one row. The document version reads in one step, and the product name is copied into every order, so a rename must touch each copy. Copying is sometimes the right design: an order should keep the name and price it was bought under.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/relational-vs-document.js"></code></pre>
+
+<h3 id="s4-fe-know">What a frontend engineer needs to know about databases</h3>
+<p>
+  You do not write the queries, but the database's properties leak into the UI in a few predictable ways. <a class="figref" href="#f4-db-ui"></a> lists them. The most useful habit is to ask the backend team four questions: <em>which fields are indexed, what is the pagination model, how fresh is the data, and what is atomic?</em>
+</p>
+<figure class="diagram" id="f4-db-ui">
+  <table class="stack">
+    <thead><tr><th>Database fact</th><th>What it means for the frontend</th></tr></thead>
+    <tbody>
+      <tr><td>Primary keys and ids</td><td>Use stable ids as list keys and cache keys. Never use an array position as an identity</td></tr>
+      <tr><td>Indexes</td><td>Only indexed fields filter and sort quickly. A filter on an unindexed field can be slow at scale, so the API may refuse it</td></tr>
+      <tr><td>Offset and cursor pagination</td><td>Offset pages shift when data changes (duplicates, gaps). Cursors are stable and suit feeds and infinite scroll</td></tr>
+      <tr><td>Joins and the N+1 problem</td><td>Fetching a list and then one request per item is slow. Ask for the shape in one call (embedded fields, GraphQL, a backend for frontend)</td></tr>
+      <tr><td>Transactions</td><td>A multi-step change is all or nothing on the server, but not across your several API calls. Design one endpoint for one business action</td></tr>
+      <tr><td>Eventual consistency</td><td>A read right after a write may return the old value from a replica or cache. Use the write response, or keep the optimistic value for a moment</td></tr>
+      <tr><td>Idempotency</td><td>A retried request must not create a second order. Send an idempotency key</td></tr>
+      <tr><td>Schema changes</td><td>Fields are added and removed over time, so treat unknown fields and missing ones as normal</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Database properties and the way each one shows up in the user interface</figcaption>
+</figure>
+<p>
+  Two of these cause most real bugs. <strong>Eventual consistency</strong>: a user saves a profile, the next request is served by a replica that has not caught up, and the page shows the old name. The fix is on the client side too: show the value the write returned, and avoid an immediate refetch of the same data. <strong>Offset pagination</strong>: while a user reads page 1, a new item arrives, and page 2 repeats the last item of page 1. A later topic runs this in code (<a class="secref" href="#s4-keys-pagination"></a>).
+</p>
+
+<h3 id="s4-terms">Caching vocabulary: hit, miss, TTL and the rest</h3>
+<p>
+  A <strong>cache</strong> is a faster, smaller copy of data that is slower to get from its source. A <strong>hit</strong> means the copy was found and used. A <strong>miss</strong> means it was not, so the source was asked and, usually, the copy was stored for next time (<a class="figref" href="#f4-hit-miss"></a>). The share of requests that hit is the <strong>hit ratio</strong>, and it decides whether a cache is worth having: a cache with a 20% hit ratio adds work and saves little, one with 95% removes most of the load.
+</p>
+<figure class="diagram" id="f4-hit-miss">
+  <pre class="mermaid">
+sequenceDiagram
+  participant C as Client
+  participant K as Cache
+  participant S as Source
+  C->>K: Request A
+  K->>S: Miss, ask the source
+  S-->>K: Data A
+  K-->>C: Data A, and keep a copy
+  C->>K: Request A again
+  K-->>C: Hit, answered from the copy
+  </pre>
+  <figcaption>A cache miss goes to the source and keeps a copy, and the next request is a hit</figcaption>
+</figure>
+<figure class="diagram" id="f4-terms">
+  <table class="stack">
+    <thead><tr><th>Term</th><th>Meaning</th><th>Why it matters</th></tr></thead>
+    <tbody>
+      <tr><td>TTL (time to live)</td><td>How long a copy may be used before it must be refreshed</td><td>The simplest way to bound staleness</td></tr>
+      <tr><td>Fresh / stale</td><td>Within the TTL / past it</td><td>A stale copy may still be served while it is refreshed</td></tr>
+      <tr><td>Cold / warm cache</td><td>Empty after a start or purge / filled with popular data</td><td>A cold cache gives slow first requests and a load spike on the source</td></tr>
+      <tr><td>Eviction</td><td>Removing entries when space runs out</td><td>The policy (LRU, LFU) decides which data survives</td></tr>
+      <tr><td>Invalidation</td><td>Marking a copy out of date on purpose</td><td>The hard part: knowing when the source changed</td></tr>
+      <tr><td>Cache key</td><td>What identifies one entry (URL, query, user)</td><td>A key that is too broad serves the wrong data, too narrow wastes space</td></tr>
+      <tr><td>Stampede (thundering herd)</td><td>Many requests miss at once and all hit the source</td><td>Share one in-flight request, add jitter to TTLs</td></tr>
+      <tr><td>Negative caching</td><td>Remembering that something does not exist (a 404)</td><td>Saves repeated failing lookups, but delays a new item appearing</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Caching terms that come up in interviews</figcaption>
+</figure>
+
+<h3 id="s4-eviction">Eviction policies: FIFO, LRU and LFU</h3>
+<p>
+  A cache has limited space, so when it is full something must go. The <strong>eviction policy</strong> picks the victim. <strong>FIFO</strong> removes the oldest entry, ignoring use. <strong>LRU</strong> (least recently used) removes the entry untouched for the longest time, on the idea that recent use predicts future use. <strong>LFU</strong> (least frequently used) removes the entry with the fewest uses, on the idea that popularity lasts. <a class="figref" href="#f4-eviction-table"></a> compares them. In a browser you rarely choose: the HTTP cache and the storage quota apply their own rules. You choose when you build an in-memory cache, and you need to explain the options in an interview.
+</p>
+<figure class="diagram" id="f4-eviction-table">
+  <table class="stack">
+    <thead><tr><th>Policy</th><th>Removes</th><th>Good when</th><th>Weak when</th><th>Cost to implement</th></tr></thead>
+    <tbody>
+      <tr><td>FIFO</td><td>The oldest entry</td><td>Simplicity matters, access is uniform</td><td>A popular old entry is thrown away</td><td>A queue</td></tr>
+      <tr><td>LRU</td><td>Least recently used</td><td>Recent items are likely to be reused (most UIs)</td><td>A one-off scan pushes out the hot set</td><td>Map plus order: O(1) with a linked list or insertion-ordered map</td></tr>
+      <tr><td>LFU</td><td>Least frequently used</td><td>A stable set of popular items</td><td>Old popular items never leave, new ones are evicted too fast</td><td>Counters, O(1) with frequency buckets</td></tr>
+      <tr><td>TTL only</td><td>Expired entries</td><td>Correctness over space: data must not outlive a limit</td><td>Memory can still fill before entries expire</td><td>A timestamp per entry</td></tr>
+      <tr><td>Size or cost based</td><td>Large or expensive entries first</td><td>Entries differ greatly in size</td><td>More tuning</td><td>Weights</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Eviction policies compared by behaviour and cost</figcaption>
+</figure>
+<p>
+  The script runs all three on one stream of 10,000 requests with a cache of 100 entries. A few keys are asked for often, and midway a scan of 300 one-time keys passes through (think of an export or a crawler). FIFO reached a hit rate of about 45%, LRU about 48% and LFU about 54%. Just after the scan, LRU served 44% of requests from the cache and LFU 56%, because the scan filled LRU with entries that were never used again, while LFU kept the popular ones. For a plain UI cache LRU is still the usual default, since it is simple and adapts quickly, and a Map in JavaScript keeps insertion order, which makes it a few lines.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/cache-algorithms.js"></code></pre>
+
+<h3 id="s4-write-patterns">Cache-aside, write-through and write-back</h3>
+<p>
+  Three patterns say how a cache and a database work together. In <strong>cache-aside</strong> (also called lazy loading) the application checks the cache first, and on a miss reads the database and fills the cache. On a write, it updates the database and deletes the cached entry. In <strong>write-through</strong> every write goes to the cache and the database together before it returns, so reads are always warm and fresh. In <strong>write-back</strong> (write-behind) a write goes only to the cache, and the database is updated later in a batch, which makes writes fast but risks losing them if the cache dies before the flush. <a class="figref" href="#f4-aside-seq"></a> shows the most common one.
+</p>
+<figure class="diagram" id="f4-aside-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant A as App
+  participant C as Cache
+  participant D as Database
+  A->>C: Read user 1
+  C-->>A: Miss
+  A->>D: Read user 1
+  D-->>A: The user
+  A->>C: Store with a TTL
+  A->>D: Update user 1 later
+  A->>C: Delete the cached entry
+  </pre>
+  <figcaption>Cache-aside: the app reads through the cache and deletes the entry when it writes</figcaption>
+</figure>
+<figure class="diagram" id="f4-write-table">
+  <table class="stack">
+    <thead><tr><th>Pattern</th><th>Read path</th><th>Write path</th><th>Strength</th><th>Risk</th></tr></thead>
+    <tbody>
+      <tr><td>Cache-aside</td><td>Cache, then database on a miss</td><td>Database, then delete the cache entry</td><td>Simple, only used data is cached</td><td>A miss is slow, other writers can leave stale data until the TTL</td></tr>
+      <tr><td>Write-through</td><td>Always from the cache</td><td>Cache and database together</td><td>Reads are warm and fresh</td><td>Writes pay for both, cache fills with unread data</td></tr>
+      <tr><td>Write-back</td><td>Always from the cache</td><td>Cache only, flushed later</td><td>Very fast writes, fewer database writes</td><td>Data loss on a crash, harder to reason about</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The three write patterns compared by path, strength and risk</figcaption>
+</figure>
+<p>
+  The script fronts a database that takes 20 ms per call. Over 100 reads and 50 writes, all three patterns read the database once. Cache-aside and write-through wrote 50 times and spent about a second waiting for the database. Write-back made 0 database writes while the writes ran, and one write after the flush, because 50 updates to one key collapsed into the last value. It also shows the cost: until the flush, the database does not have the newest value. The last lines show cache-aside going stale when another writer changes the database directly: the old plan is served until the TTL ends. The browser has the same pattern. A query library is cache-aside on the client, an optimistic update is write-back with a rollback, and the outbox in a later topic is write-back made durable.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/cache-patterns.js"></code></pre>
+
+<h3 id="s4-stale">Stale data and invalidation</h3>
+<p>
+  <strong>Stale data</strong> is a cached copy that no longer matches its source. All caching trades some staleness for speed, so the design question is how much staleness each piece of data can tolerate: a profile picture, a minute; a stock price on a trading screen, none. <strong>Invalidation</strong> is how you end staleness on purpose. <a class="figref" href="#f4-invalidation"></a> lists the usual strategies, from simplest to most precise.
+</p>
+<figure class="diagram" id="f4-invalidation">
+  <table class="stack">
+    <thead><tr><th>Strategy</th><th>How it works</th><th>Staleness</th><th>Cost</th></tr></thead>
+    <tbody>
+      <tr><td>Time-based (TTL)</td><td>The copy expires after a fixed time</td><td>Up to the TTL</td><td>Almost none, but wasteful or wrong at the edges</td></tr>
+      <tr><td>Versioned keys or URLs</td><td>A new version gives a new key, so the old entry is simply never asked for</td><td>None for the new version</td><td>Names must change on every change (hashed files)</td></tr>
+      <tr><td>Delete on write</td><td>The writer removes the entry (cache-aside)</td><td>Small, until the next read</td><td>Every writer must know the cache</td></tr>
+      <tr><td>Purge by URL or tag</td><td>An API call clears CDN entries</td><td>Seconds</td><td>Needs a trigger from the publishing system</td></tr>
+      <tr><td>Event-driven</td><td>A message from the data source invalidates caches or pushes the new value (WebSocket, SSE)</td><td>Near zero</td><td>A messaging system to run</td></tr>
+      <tr><td>Revalidate</td><td>Ask the source "has it changed?" with an ETag before reuse</td><td>None</td><td>One round trip per use, but no body</td></tr>
+      <tr><td>Stale while revalidate</td><td>Serve the old copy now and refresh behind it</td><td>One request old</td><td>Brief inconsistency</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Invalidation strategies from the simplest to the most precise</figcaption>
+</figure>
+<p>
+  Three practical rules. <strong>Prefer a new name to a purge:</strong> a hashed file name cannot be stale, while a purge has to reach every layer. <strong>Make writes return the new state,</strong> so the client can update its copy and does not need to guess. <strong>Combine</strong> a short TTL as a safety net with explicit invalidation for speed: if an event is missed, the TTL still ends the problem. And plan for the <strong>stampede</strong>: when a popular entry expires, a thousand requests can miss together. Share one in-flight request (a later script does), and add a little random jitter to TTLs so that entries do not expire in the same second.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Explain LRU and LFU. How would you implement an LRU cache?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Both choose what to evict when a cache is full. LRU removes the entry that was used least recently. LFU removes the one used least often. LRU assumes recent use predicts reuse, and LFU assumes popularity lasts.</p>
+<ul>
+  <li><strong>LRU strength:</strong> it adapts fast when interest moves, so it suits most UI caches.</li>
+  <li><strong>LRU weakness:</strong> a one-off scan can push out the hot set.</li>
+  <li><strong>LFU strength:</strong> it protects a stable set of popular items.</li>
+  <li><strong>LFU weakness:</strong> old favourites linger, and a new item starts with a count of one, so it is evicted first.</li>
+</ul>
+<p><strong>Implementation.</strong> A hash map gives O(1) lookup, and an ordering structure gives O(1) removal of the least recent entry. Classic form: a hash map plus a doubly linked list. In JavaScript a <code>Map</code> keeps insertion order, so on every read I delete the key and set it again to make it the newest, and to evict I delete the first key from <code>map.keys()</code>. Both are O(1).</p>
+<p><strong>Evidence.</strong> In my test, with a cache of 100 and a scan of 300 one-off keys, LRU got a hit rate of about 44% after the scan and LFU about 56%.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you add a TTL? (Store an expiry time with each entry and check it on read. Optionally sweep in the background.)</li>
+  <li>How would you make it thread safe on a server? (A lock or a single-threaded owner. In the browser, one thread makes it unnecessary.)</li>
+  <li>What does the browser use? (Its own policies for the HTTP cache and for storage under pressure. You cannot choose them.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Compare cache-aside, write-through and write-back. When do you use each?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> They differ in who fills the cache and when the database is written. Cache-aside is the default, write-through suits read-heavy data that must be fresh, and write-back suits write-heavy data that can tolerate a small risk of loss.</p>
+<ul>
+  <li><strong>Cache-aside:</strong> the app reads the cache, and on a miss loads from the database and stores the result. On a write it updates the database and deletes the entry. Only requested data is cached. Weakness: the first read is slow, and a writer that skips the cache leaves stale data until the TTL.</li>
+  <li><strong>Write-through:</strong> every write updates the cache and the database before returning. Reads are always warm. Weakness: writes are slower, and data nobody reads still fills the cache.</li>
+  <li><strong>Write-back:</strong> a write goes to the cache and is flushed to the database later in batches. Fast, and fewer database writes. Weakness: a crash before the flush loses data, so it needs durability such as a log.</li>
+</ul>
+<p><strong>Choosing.</strong> Product pages and profiles: cache-aside with a TTL. Settings that are read constantly and must be exact: write-through. Counters, analytics events and draft autosave: write-back.</p>
+<p><strong>Client-side versions.</strong> A data-fetching library is cache-aside. An optimistic update is write-back with a rollback. An offline outbox is write-back made durable in IndexedDB.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why delete the entry on write instead of updating it? (A concurrent read could re-fill the cache with old data, and deleting is simpler to get right.)</li>
+  <li>What is a cache stampede and how do you prevent it? (Many misses at once. Share one in-flight request, add jitter and use stale-while-revalidate.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. SQL or NoSQL: what should a frontend engineer know, and how do you handle stale data?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Pick by access pattern: relational for linked data, many query shapes and transactions, document or key-value for read-by-id, flexible shape or huge scale. For the frontend, what matters is how the choice shows up in the API.</p>
+<ul>
+  <li><strong>Pagination:</strong> use cursors for feeds, because offsets shift when data changes.</li>
+  <li><strong>Query shape:</strong> avoid the N+1 pattern by asking for the needed shape in one call.</li>
+  <li><strong>Consistency:</strong> a read after a write may be old (replicas, caches), so use the write response and optimistic state.</li>
+  <li><strong>Idempotency:</strong> retries must not duplicate an action, so send an idempotency key.</li>
+  <li><strong>Evolution:</strong> fields appear and disappear, so tolerate missing and unknown ones.</li>
+</ul>
+<p><strong>Stale data.</strong> I decide per field how stale it may be, then combine tools. Hashed names for assets. A short TTL as a safety net. Delete or invalidate on write. Stale-while-revalidate where a brief inconsistency is fine. For live data, push updates through a WebSocket or server-sent events (Chapter 1). I also show when data was last updated if staleness matters to the user.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why do documents copy data? (To read one object in one step. The cost is updating every copy.)</li>
+  <li>How do you avoid showing a stale price at checkout? (Re-check on the server at order time, and never trust a cached copy for the final amount.)</li>
+  <li>What is eventual consistency? (Replicas converge after a delay, so for a short time different readers see different values.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 4.3 -->
+<h2 id="s4-local">Local Storage</h2>
+<p class="overview"><code>localStorage</code> is the simplest persistent store in the browser: a small key-value map of strings that survives restarts. This topic covers its API, its limits and the cost of its synchronous design, its security exposure, good and bad uses, and how the <code>storage</code> event keeps tabs in step.</p>
+
+<h3 id="s4-ls-api">The API and what it stores</h3>
+<p>
+  <code>localStorage</code> belongs to an <strong>origin</strong> (scheme, host and port together). Every page and tab of that origin shares one map, and the data stays until the code or the user clears it: there is no expiry. Keys and values are <strong>strings</strong>, so objects must be converted with <code>JSON.stringify</code> and back with <code>JSON.parse</code>. The API has five members, listed in <a class="figref" href="#f4-ls-api"></a>.
+</p>
+<figure class="diagram" id="f4-ls-api">
+  <table class="stack">
+    <thead><tr><th>Member</th><th>What it does</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td><code>setItem(key, value)</code></td><td>Stores a string under a key</td><td>Throws <code>QuotaExceededError</code> when full, and in some private modes</td></tr>
+      <tr><td><code>getItem(key)</code></td><td>Returns the string, or <code>null</code> if missing</td><td>Not <code>undefined</code>. Parsing <code>null</code> gives <code>null</code>, which is easy to forget</td></tr>
+      <tr><td><code>removeItem(key)</code></td><td>Deletes one key</td><td>No error if it does not exist</td></tr>
+      <tr><td><code>clear()</code></td><td>Deletes everything for the origin</td><td>Also deletes other code's data on that origin</td></tr>
+      <tr><td><code>key(n)</code> and <code>length</code></td><td>Reads keys by position</td><td>The order is not guaranteed</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The localStorage API and the details that cause bugs</figcaption>
+</figure>
+<p>
+  Three more facts. The data is separate for <code>http</code> and <code>https</code>, and for each subdomain and port. It is not available in <strong>web workers</strong> or service workers, which is one reason to choose IndexedDB for data that background code needs. And values you set with a property (<code>localStorage.theme = 'dark'</code>) work but hide mistakes, so prefer the methods.
+</p>
+
+<h3 id="s4-ls-limits">Limits and the cost of a synchronous API</h3>
+<p>
+  The capacity is small: about <strong>5 MB per origin</strong> in most browsers, counted in characters, and exceeding it throws an error (VERIFY the current limit per browser). The larger problem is that every call is <strong>synchronous</strong>: the main thread waits while the browser reads or writes the storage, so the page cannot draw or respond meanwhile. <a class="figref" href="#f4-ls-cost"></a> shows what the script measured on a fast machine. Each number grows with the data, and a phone can be several times slower, so read the table for its direction.
+</p>
+<figure class="diagram" id="f4-ls-cost">
+  <table class="stack">
+    <thead><tr><th>Operation</th><th>Measured</th><th>Lesson</th></tr></thead>
+    <tbody>
+      <tr><td>5,000 small <code>setItem</code> calls</td><td>about 32 ms</td><td>Many small writes add up. Batch values into one key when they change together</td></tr>
+      <tr><td><code>setItem</code> of one 955 KB string</td><td>about 3 ms</td><td>A large single write blocks for longer, plus the cost of building the string</td></tr>
+      <tr><td><code>getItem</code> then <code>JSON.parse</code> of that string</td><td>about 8 ms</td><td>Parsing is on the main thread too, and it repeats on every read unless you cache the result in memory</td></tr>
+      <tr><td>Writing past about 5,100 KB</td><td><code>QuotaExceededError</code></td><td>Always wrap writes in <code>try</code> and <code>catch</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>Measured cost of localStorage operations in the demo (direction, not a promise)</figcaption>
+</figure>
+<p>
+  The rules that follow: keep values small, read once at startup into a variable and not on every render, never store large lists or logs, and treat a write as something that can fail. The script also shows the quota error and the <code>storage</code> event, which the next subtopics use.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/local-storage.js"></code></pre>
+
+<h3 id="s4-ls-security">Security: why localStorage is exposed to XSS</h3>
+<p>
+  Any JavaScript running on the page can read all of <code>localStorage</code>: your code, your dependencies, a compromised analytics tag, and a script injected through a cross-site scripting (XSS) bug. The last line of the script shows it: an injected one-liner returns every key and value. So <code>localStorage</code> is a poor place for anything an attacker could use, such as access tokens, personal data or anything private. Chapter 2 explains the XSS side (<a class="secref" href="#s2-xss"></a>) and the trade-off for tokens (<a class="secref" href="#s2-token-storage"></a>). <a class="figref" href="#f4-ls-xss"></a> shows the path.
+</p>
+<figure class="diagram" id="f4-ls-xss">
+  <pre class="mermaid">
+flowchart TB
+  A["Attacker input reaches the page"] -->|"XSS bug"| B["Script runs on your origin"]
+  B -->|"reads"| C["All of localStorage"]
+  C -->|"sends"| D["Attacker's server"]
+  E["HttpOnly cookie"] -->|"script cannot read it"| X["Stays out of reach"]
+  </pre>
+  <figcaption>How an XSS bug turns localStorage into a data leak, and why HttpOnly cookies resist it</figcaption>
+</figure>
+<p>
+  Two more points. Stored data is not encrypted at rest by the page: anyone with the device can read it from the browser profile, so shared computers need logout to clear it. And data in storage is <strong>user-editable</strong>: users can open the developer tools and change a stored price, a role flag or a cart total, so never trust a stored value on the server.
+</p>
+
+<h3 id="s4-ls-uses">Good and bad uses, and a safe wrapper</h3>
+<p>
+  <code>localStorage</code> fits small, non-sensitive, rarely changing values that should survive a restart. <a class="figref" href="#f4-ls-uses"></a> splits the uses.
+</p>
+<figure class="diagram" id="f4-ls-uses">
+  <table class="stack">
+    <thead><tr><th>Good fit</th><th>Poor fit</th><th>Use instead</th></tr></thead>
+    <tbody>
+      <tr><td>Theme, language, layout choices</td><td>Access or refresh tokens</td><td>HttpOnly cookie, or memory</td></tr>
+      <tr><td>Dismissed banners and tips</td><td>Personal or payment data</td><td>Server, or nothing at all</td></tr>
+      <tr><td>A small draft that survives a crash</td><td>Large lists, search indexes, media</td><td>IndexedDB</td></tr>
+      <tr><td>A "last visited" hint or feature-flag cache</td><td>Data that must be fresh for every user</td><td>API with caching</td></tr>
+      <tr><td>Flags shared between tabs (with the event)</td><td>Anything a worker needs</td><td>IndexedDB, <code>BroadcastChannel</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>Good and poor uses of localStorage, and what to use for the poor ones</figcaption>
+</figure>
+<p>
+  Production code wraps raw storage in a small module, so the failures are handled in one place: a private-mode or full-quota error must not crash the app, corrupt JSON must not break startup, data from an old release must not be trusted, and values may need an expiry. The script below does that in about twenty lines and falls back to memory when storage is unavailable. It tests the cases with a fake storage: a normal write, an expired value, corrupt JSON, an old version, and a full store.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/safe-storage.js"></code></pre>
+
+<h3 id="s4-ls-event">The storage event and cross-tab sync</h3>
+<p>
+  When one tab changes <code>localStorage</code>, the browser fires a <strong><code>storage</code> event</strong> in every <em>other</em> tab of the same origin, and not in the tab that made the change. The event carries the key, the old value and the new value (<a class="figref" href="#f4-storage-event"></a>). This gives a cheap way to keep tabs in step: log out everywhere, switch the theme everywhere, or refresh a shared flag. In the script, tab A set, changed and removed one key, and tab B received three events with the matching old and new values, while tab A received none.
+</p>
+<figure class="diagram" id="f4-storage-event">
+  <pre class="mermaid">
+sequenceDiagram
+  participant A as Tab A
+  participant S as localStorage
+  participant B as Tab B
+  A->>S: setItem theme dark
+  S-->>B: storage event with key, old and new value
+  Note over B: Update the page to dark
+  Note over A: No event fires in the tab that wrote
+  </pre>
+  <figcaption>The storage event: other tabs hear about a change, the writing tab does not</figcaption>
+</figure>
+<pre><code class="language-javascript">// Listen in every tab. Events fire only for OTHER tabs, so update your own tab in the same code that writes.
+window.addEventListener('storage', (e) =&gt; {
+  if (e.key === 'logout') window.location.assign('/login');          // log out everywhere
+  if (e.key === 'theme') applyTheme(e.newValue);
+  if (e.key === null) resetEverything();                              // clear() was called: key is null
+});
+
+// For messages that are not state, BroadcastChannel is cleaner: no storage write, works for any structured data.
+const channel = new BroadcastChannel('app');
+channel.postMessage({ type: 'cart-updated', id: 42 });
+channel.onmessage = (e) =&gt; refreshCart(e.data.id);                // also works in workers and service workers</code></pre>
+<p>
+  Know the limits. The event reports changes only when the value actually changes, writing the same value fires nothing. It is a notification, not a lock, so two tabs writing the same key at once can race. And it cannot cross origins or reach workers. For messages that are not state, <code>BroadcastChannel</code> is clearer, because it does not write to disk.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What are the limits of localStorage, and why is it called a performance risk?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> It holds about 5 MB of strings per origin, throws when full, has no expiry or query ability, and its calls are synchronous, so each one blocks the main thread while it runs.</p>
+<ul>
+  <li><strong>Capacity:</strong> around 5 MB of characters per origin, and the exact number differs by browser. Writing past it throws <code>QuotaExceededError</code>.</li>
+  <li><strong>Type:</strong> strings only, so objects need <code>JSON.stringify</code> and <code>JSON.parse</code>, which are also main-thread work.</li>
+  <li><strong>Synchronous:</strong> the page cannot paint or react during a read or write. In my test, 5,000 small writes took about 32 ms and parsing a 955 KB value about 8 ms on a fast machine, and a phone is slower.</li>
+  <li><strong>Not in workers:</strong> background code cannot use it.</li>
+  <li><strong>No structure:</strong> no indexes, transactions or partial reads. To change one field you rewrite the whole value.</li>
+</ul>
+<p><strong>What I do.</strong> Keep values small and few. Read once at startup into memory. Batch related values into one key. Wrap every call in <code>try</code> and <code>catch</code>. Move anything large, queried or needed in a worker to IndexedDB.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is it a good place for a cache of API results? (Only for small ones. Large results belong in IndexedDB or the Cache API.)</li>
+  <li>Does it work in private browsing? (It may be empty at start, or throw on write in some browsers. Handle both.)</li>
+  <li>How do you version stored data? (Store a version number with it and migrate or drop old data on read.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Is it safe to store a JWT or access token in localStorage?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Not for anything long lived. Any script on the page can read <code>localStorage</code>, so a single XSS bug, or a compromised third-party script, hands the attacker the token, and they can use it from anywhere.</p>
+<ul>
+  <li><strong>The exposure:</strong> an injected line such as <code>Object.entries(localStorage)</code> returns every value. HttpOnly cookies cannot be read by script at all.</li>
+  <li><strong>The counter-argument:</strong> cookies are sent automatically, which creates CSRF risk, so they need <code>SameSite</code> and sometimes an anti-CSRF token. Chapter 2 compares both attacks.</li>
+  <li><strong>My default:</strong> a session in an HttpOnly, Secure, <code>SameSite</code> cookie. If a script must hold an access token, keep it short lived, in memory, and refresh it silently with a cookie-bound refresh token.</li>
+  <li><strong>What is fine in localStorage:</strong> preferences and non-sensitive hints.</li>
+</ul>
+<p><strong>Also say.</strong> Reducing XSS (output encoding, a strict Content Security Policy) matters more than any storage choice, because XSS can also use the token while the page is open, even from memory. HttpOnly limits <em>theft</em>, not <em>use</em>.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why not just encrypt the token before storing it? (The decryption key must be in the page too, so a script that can read the token can read the key.)</li>
+  <li>What clears the data on logout? (Remove the keys, clear memory state, and end the session on the server.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you keep several tabs in sync, for example logging out in all tabs?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Use the <code>storage</code> event if the state lives in <code>localStorage</code>, or a <code>BroadcastChannel</code> for messages. Both tell the other tabs of the same origin that something changed.</p>
+<ul>
+  <li><strong>storage event:</strong> fired in every other tab when a key changes. It gives the key, old value and new value. For logout, one tab writes a <code>logout</code> key, and the others listen and redirect.</li>
+  <li><strong>BroadcastChannel:</strong> a named channel for structured messages. It reaches pages and workers and writes nothing to disk, so it suits "cart updated" or "token refreshed" notices.</li>
+  <li><strong>Service worker:</strong> <code>clients.matchAll()</code> and <code>postMessage</code> can message all open pages, which also covers pushes from the server.</li>
+  <li><strong>Shared source of truth:</strong> for server data, each tab can refetch when it regains focus, so that the server settles disagreements.</li>
+</ul>
+<p><strong>Details that matter.</strong> The <code>storage</code> event does not fire in the tab that wrote, so update that tab in the same code. Writing an unchanged value fires nothing. Two tabs can still race, so for money or inventory the server must decide. In my test, one tab made three changes and the other received three events, with old and new values.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you elect one tab to do background work such as polling? (The Web Locks API, or a leader chosen with a channel.)</li>
+  <li>What about different browsers or devices? (Storage events do not cross them. Use a server push such as WebSocket or SSE.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 4.4 -->
+<h2 id="s4-session">Session Storage</h2>
+<p class="overview"><code>sessionStorage</code> has the same API as <code>localStorage</code> but a much narrower scope: it belongs to one tab. This topic explains that scope, how long the data lives, how it differs from <code>localStorage</code>, and what it is good for.</p>
+
+<h3 id="s4-ss-scope">Scope: one tab, not one origin</h3>
+<p>
+  <code>sessionStorage</code> is a map of strings like <code>localStorage</code>, and the limits and synchronous behaviour are the same. The difference is the scope. Each <strong>browsing context</strong> (in practice, each tab) has its own copy for each origin. Two tabs of the same site have separate <code>sessionStorage</code>, while they share <code>localStorage</code> and cookies. <a class="figref" href="#f4-ss-scope"></a> shows it. Frames inside a tab get their own storage per origin, and a frame of another origin cannot see the parent's.
+</p>
+<figure class="diagram" id="f4-ss-scope">
+  <pre class="mermaid">
+flowchart TB
+  O["One origin"] -->|"shared by all tabs"| L["localStorage"]
+  O -->|"shared and sent to the server"| K["Cookies"]
+  O -->|"tab 1 only"| S1["sessionStorage of tab 1"]
+  O -->|"tab 2 only"| S2["sessionStorage of tab 2"]
+  </pre>
+  <figcaption>Which storage is shared by tabs of one origin and which is private to a tab</figcaption>
+</figure>
+
+<h3 id="s4-ss-life">Lifecycle: reload, navigation, closing and copies</h3>
+<p>
+  The data lives as long as the tab. It survives a reload and navigation to other pages of the same origin, and it is deleted when the tab or window closes. Browsers may restore it when a closed tab is reopened (VERIFY, it differs by browser), so do not rely on either behaviour. The script checks the cases in a real browser. <a class="figref" href="#f4-ss-life"></a> gives the results. One case surprises people: a tab opened with <code>window.open()</code> gets a <strong>copy</strong> of the opener's <code>sessionStorage</code> at that moment, after which the two are independent. A link with <code>target="_blank"</code> implies <code>rel="noopener"</code>, so the new tab starts empty.
+</p>
+<figure class="diagram" id="f4-ss-life">
+  <table class="stack">
+    <thead><tr><th>Event</th><th>sessionStorage</th><th>localStorage</th></tr></thead>
+    <tbody>
+      <tr><td>Reload the tab</td><td>Kept</td><td>Kept</td></tr>
+      <tr><td>Navigate to another page of the same origin</td><td>Kept</td><td>Kept</td></tr>
+      <tr><td>Open the same site in a new tab</td><td>New and empty</td><td>Shared</td></tr>
+      <tr><td><code>window.open()</code> without <code>noopener</code></td><td>Copied once, then independent</td><td>Shared</td></tr>
+      <tr><td>Link with <code>target="_blank"</code></td><td>New and empty (implied <code>noopener</code>)</td><td>Shared</td></tr>
+      <tr><td>Close the tab</td><td>Deleted</td><td>Kept</td></tr>
+      <tr><td>Quit the browser</td><td>Deleted (session restore may bring it back)</td><td>Kept</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What happens to sessionStorage and localStorage when the tab changes</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/session-storage.js"></code></pre>
+<p>
+  In the output, tab 2 sees <code>null</code> for the draft that tab 1 wrote to <code>sessionStorage</code> but sees the <code>localStorage</code> value. The draft survives a reload and a same-origin navigation. The tab from <code>window.open()</code> sees a copy, and after the child changed its value the opener still had the old one. A tab opened later sees nothing.
+</p>
+
+<h3 id="s4-ss-vs">Differences from localStorage and good uses</h3>
+<p>
+  <a class="figref" href="#f4-ss-vs-table"></a> sets the two side by side. Choose <code>sessionStorage</code> when the data belongs to <em>this visit in this tab</em> and should disappear afterwards. Typical uses: the state of a multi-step form or checkout wizard, scroll or filter state to restore after the back button, a one-time flag such as "this tab has shown the welcome modal", and the temporary values of an OAuth login (the <code>state</code> and the PKCE verifier) that must exist only until the redirect returns (see <a class="secref" href="#s2-auth"></a>). Because it is private to the tab, it avoids the cross-tab surprises of <code>localStorage</code>, such as two tabs overwriting one draft.
+</p>
+<figure class="diagram" id="f4-ss-vs-table">
+  <table class="stack">
+    <thead><tr><th></th><th><code>sessionStorage</code></th><th><code>localStorage</code></th></tr></thead>
+    <tbody>
+      <tr><td>Scope</td><td>One tab and origin</td><td>All tabs of the origin</td></tr>
+      <tr><td>Lifetime</td><td>Until the tab closes</td><td>Until cleared</td></tr>
+      <tr><td><code>storage</code> event</td><td>Not useful across tabs (each is separate)</td><td>Fires in other tabs</td></tr>
+      <tr><td>Size, API, strings, synchronous</td><td>Same</td><td>Same</td></tr>
+      <tr><td>XSS exposure</td><td>Same: any script on the page can read it</td><td>Same</td></tr>
+      <tr><td>Best for</td><td>Wizards, temporary state, OAuth temporaries</td><td>Preferences, small durable hints</td></tr>
+    </tbody>
+  </table>
+  <figcaption>sessionStorage compared with localStorage</figcaption>
+</figure>
+<p>
+  It is not more secure than <code>localStorage</code> against XSS, only shorter lived. And it is not a replacement for a server session: the data is gone if the user opens the link in a new tab, so anything that must follow the user needs the server.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What is the difference between sessionStorage and localStorage?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> They share the same API, the same size limit and the same synchronous cost. The difference is scope and lifetime: <code>localStorage</code> is shared by all tabs of an origin and persists until cleared, while <code>sessionStorage</code> belongs to one tab and is deleted when it closes.</p>
+<ul>
+  <li><strong>Scope:</strong> two tabs of one site see the same <code>localStorage</code> and different <code>sessionStorage</code>.</li>
+  <li><strong>Lifetime:</strong> <code>sessionStorage</code> survives reload and same-origin navigation, and ends with the tab.</li>
+  <li><strong>Events:</strong> the <code>storage</code> event is how tabs learn about <code>localStorage</code> changes. It does not connect <code>sessionStorage</code> of different tabs.</li>
+  <li><strong>Security:</strong> equal. Both are readable by any script on the page.</li>
+</ul>
+<p><strong>When I pick which.</strong> Form wizard state, a restored scroll position, a one-time tab flag, OAuth <code>state</code> and PKCE values: <code>sessionStorage</code>. Theme, language, a dismissed banner: <code>localStorage</code>. Anything that must follow the user to other devices: the server.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>If I duplicate a tab, what happens to <code>sessionStorage</code>? (Browsers copy it into the new tab, and after that the two are independent.)</li>
+  <li>Does it persist after a crash? (Possibly, through session restore. Do not depend on it.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. When would you choose sessionStorage, and what are its traps?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> When data belongs to one visit in one tab and should disappear afterwards, such as a checkout wizard, filter state to restore on back navigation, or temporary OAuth values.</p>
+<ul>
+  <li><strong>Wizard drafts:</strong> two tabs can hold two different drafts without overwriting each other, which <code>localStorage</code> would do.</li>
+  <li><strong>Restore after reload:</strong> keep scroll position, expanded sections or a partly filled form so a refresh does not lose them.</li>
+  <li><strong>OAuth temporaries:</strong> store the <code>state</code> and PKCE verifier before the redirect, and remove them once the code is exchanged.</li>
+</ul>
+<p><strong>Traps.</strong></p>
+<ul>
+  <li><strong>The data is lost</strong> when the user opens the link in a new tab, closes the tab, or the browser discards it. Anything important needs the server.</li>
+  <li><strong>It is still readable by XSS.</strong> It is not a safe place for tokens.</li>
+  <li><strong>Copy on <code>window.open()</code>:</strong> a child tab gets a snapshot, and later changes do not sync.</li>
+  <li><strong>Same limits:</strong> about 5 MB, synchronous, strings only.</li>
+</ul>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How would you keep a form draft across a browser restart? (<code>localStorage</code> or IndexedDB, with a draft id so tabs do not collide.)</li>
+  <li>How do you clean it up? (Remove keys when the flow ends, and on logout.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. A user opens your app in a second tab and loses their in-progress state. Why, and how do you fix it?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> The state was in memory or <code>sessionStorage</code>, which are per tab. A new tab starts empty. Whether it should share the state is a product decision, and the fix depends on the answer.</p>
+<ul>
+  <li><strong>If the state should follow the user across tabs and visits:</strong> put it in <code>localStorage</code> or IndexedDB, or better on the server, so it also follows them across devices. Use a draft id so two tabs do not overwrite one another.</li>
+  <li><strong>If each tab should have its own:</strong> that is the correct behaviour of <code>sessionStorage</code>, and nothing needs fixing.</li>
+  <li><strong>If it should sync live:</strong> keep it in <code>localStorage</code> and listen to the <code>storage</code> event, or use a <code>BroadcastChannel</code>.</li>
+  <li><strong>If it is a server-side object such as a cart:</strong> fetch it on load, and the second tab shows the same cart.</li>
+</ul>
+<p><strong>Design points.</strong> Decide who owns the state (tab, browser, user). Version the stored shape. Handle two tabs editing the same record with a last-write rule or a version check on the server.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What about two tabs editing the same document? (Use a version or timestamp on the server and reject or merge the older write.)</li>
+  <li>How do you restore the state after a crash? (Persist it often to a durable store and offer to restore on next start.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 4.5 -->
+<h2 id="s4-cookies">Cookie Storage</h2>
+<p class="overview">Cookies are the only browser storage that the browser sends to the server by itself. That makes them the basis of sessions, and also makes them small, costly and a security topic. This topic covers the attributes, the size limits and the cost of being sent on every request, first-party and third-party cookies, and cookie-based sessions. The header syntax is in Chapter 1 and the attacks in Chapter 2, so this topic stays on storage behaviour.</p>
+
+<h3 id="s4-cookie-attrs">Attributes: lifetime, scope and protection</h3>
+<p>
+  A server creates a cookie with a <code>Set-Cookie</code> header (Chapter 1 covers the syntax, <a class="secref" href="#sec-cookies"></a>), or script creates one with <code>document.cookie</code>. The attributes decide how long it lives, where it is sent and who can read it. <a class="figref" href="#f4-cookie-attrs"></a> summarises them with what the demo showed.
+</p>
+<figure class="diagram" id="f4-cookie-attrs">
+  <table class="stack">
+    <thead><tr><th>Attribute</th><th>Effect</th><th>Seen in the demo</th></tr></thead>
+    <tbody>
+      <tr><td>No <code>Expires</code> or <code>Max-Age</code></td><td>A <em>session cookie</em>, deleted when the browser session ends</td><td>The default for the others below</td></tr>
+      <tr><td><code>Max-Age=n</code> or <code>Expires=date</code></td><td>Persistent until that time. <code>Max-Age</code> wins if both are set. Chrome caps the lifetime at 400 days</td><td>A cookie with <code>Max-Age=1</code> was gone after 1.2 s</td></tr>
+      <tr><td><code>Path=/admin</code></td><td>Sent only for URLs under that path</td><td>Not sent for <code>/</code>, sent for <code>/admin/panel</code></td></tr>
+      <tr><td><code>Domain=example.com</code></td><td>Also sent to subdomains. Without it, only the exact host receives it</td><td>Not tested here (needs real hosts)</td></tr>
+      <tr><td><code>Secure</code></td><td>Sent only over HTTPS (localhost counts as secure in browsers)</td><td>Set and sent on localhost</td></tr>
+      <tr><td><code>HttpOnly</code></td><td>Hidden from <code>document.cookie</code>, still sent to the server</td><td>Missing from <code>document.cookie</code>, present in the server's header</td></tr>
+      <tr><td><code>SameSite=Strict, Lax, None</code></td><td>Whether it is sent on cross-site requests. <code>None</code> needs <code>Secure</code></td><td>From another site only the <code>None</code> cookie was sent. A cookie with no attribute behaved as <code>Lax</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>Cookie attributes and the behaviour observed in the demo</figcaption>
+</figure>
+<p>
+  The script sets eight cookies and then checks what <code>document.cookie</code> shows, what the server receives for different paths, what survives the clock, and what a request from another site carries. <code>127.0.0.1</code> and <code>localhost</code> count as different sites, which makes a cross-site test possible on one machine. For the attack view, see <a class="secref" href="#s2-samesite"></a> (SameSite and CSRF). For how to set them safely in production, see the cookie rules in <a class="secref" href="#s2-auth"></a>.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/cookies.js"></code></pre>
+
+<h3 id="s4-cookie-size">Size limits and the cost of being sent on every request</h3>
+<p>
+  Cookies are small. A browser accepts about <strong>4 KB per cookie</strong> (name and value together, VERIFY per browser), a limited number per site (dozens), and may drop old ones when the limit is passed. In the demo a 5,000-byte value was silently dropped while a 3,000-byte one was kept. The more important cost is not the storage but the <strong>transfer</strong>: the browser attaches every matching cookie to <em>every</em> request to that site, including images, scripts and API calls. With 3 KB of cookies, as in the demo, 30 requests upload about 90 KB of headers that carry no information the server needs, and on a slow mobile uplink that adds delay. <a class="figref" href="#f4-cookie-cost"></a> sums up the limits and what they mean.
+</p>
+<figure class="diagram" id="f4-cookie-cost">
+  <table class="stack">
+    <thead><tr><th>Limit or cost</th><th>Typical value</th><th>What to do</th></tr></thead>
+    <tbody>
+      <tr><td>Size of one cookie</td><td>About 4 KB (name plus value)</td><td>Store an identifier, not the data</td></tr>
+      <tr><td>Cookies per site</td><td>Dozens, varies by browser</td><td>Consolidate, remove unused ones</td></tr>
+      <tr><td>Sent with</td><td>Every request that matches the domain and path</td><td>Use <code>Path</code> to narrow, and a separate domain for static files if headers are large</td></tr>
+      <tr><td>Upload cost</td><td>Cookie bytes times number of requests</td><td>Keep the total small. Large headers may also be rejected by servers and proxies</td></tr>
+      <tr><td>Lifetime</td><td>Chrome caps at 400 days</td><td>Do not assume "forever"</td></tr>
+      <tr><td>Reads from script</td><td><code>document.cookie</code> is one string, awkward to parse</td><td>A small helper, or the Cookie Store API where supported (VERIFY)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Cookie limits and the costs that follow from them</figcaption>
+</figure>
+<p>
+  The rule of thumb: <strong>a cookie is for what the server needs on every request, and nothing else.</strong> A session id qualifies. A theme usually does not, unless the server renders the page in that theme and must know it to avoid a flash. Preferences that only the browser needs belong in <code>localStorage</code>, where they cost no bandwidth.
+</p>
+
+<h3 id="s4-cookie-party">First-party and third-party cookies</h3>
+<p>
+  A cookie is <strong>first-party</strong> when its domain matches the site in the address bar, and <strong>third-party</strong> when it belongs to another domain that the page loads something from, for example an ad network's image or an embedded video. Third-party cookies let a service recognise the same browser on many sites, which is how cross-site tracking works, and also how legitimate embeds such as a chat widget or a payment frame keep their session (<a class="figref" href="#f4-party"></a>). Because of the privacy concern, browsers treat them differently: Safari and Firefox block them by default, and Chrome's plans have changed more than once, so check the current state before relying on them (VERIFY).
+</p>
+<figure class="diagram" id="f4-party">
+  <pre class="mermaid">
+flowchart TB
+  U["User visits news.example"] -->|"page loads"| P["Page from news.example"]
+  P -->|"first-party cookie sent to news.example"| F["news.example server"]
+  P -->|"embeds an iframe or image from ads.example"| T["ads.example server"]
+  T -->|"third-party cookie: same browser seen on many sites"| R["Tracking profile"]
+  </pre>
+  <figcaption>First-party and third-party cookies: the same browser recognised across sites</figcaption>
+</figure>
+<p>
+  If you build an embed that needs a cookie in a third-party context, you need <code>SameSite=None; Secure</code>, and the cookie may still be blocked. The newer options are <strong>partitioned cookies (CHIPS)</strong>, with the <code>Partitioned</code> attribute, which give an embed a separate cookie jar for each top-level site, and the <strong>Storage Access API</strong>, where the embed asks the user for access (VERIFY support in each browser). The simplest design avoids third-party cookies: do authentication on your own domain and pass tokens through redirects or <code>postMessage</code>.
+</p>
+
+<h3 id="s4-cookie-session">Cookie-based sessions</h3>
+<p>
+  The classic web login works like this (<a class="figref" href="#f4-session-seq"></a>). The user posts credentials, the server checks them, creates a <strong>session record</strong> in a store, and answers with a <code>Set-Cookie</code> that carries only a random <strong>session id</strong>. From then on the browser attaches the cookie, and the server looks the id up to learn who is calling. Logout deletes the record. The data stays on the server, and the cookie is just a key, so it stays small and can be <code>HttpOnly</code>.
+</p>
+<figure class="diagram" id="f4-session-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant B as Browser
+  participant S as Server
+  participant R as Session store
+  B->>S: POST login with credentials
+  S->>R: Create session record
+  S-->>B: Set-Cookie sid, HttpOnly and Secure
+  B->>S: GET data with the cookie
+  S->>R: Look up the session id
+  R-->>S: The user
+  S-->>B: The user's data
+  B->>S: Logout
+  S->>R: Delete the record
+  </pre>
+  <figcaption>A cookie-based session: the cookie holds an id, the server keeps the data</figcaption>
+</figure>
+<p>
+  The script implements this in forty lines and shows the main advantage: when the server clears the session, the very next request is refused, even with the same cookie. A <strong>stateless token</strong> (a signed JWT held in a cookie) needs no store, which helps when many servers must verify requests, but it cannot be revoked before it expires. Compare them in <a class="figref" href="#f4-session-compare"></a>. For a session store that many servers share, use a fast shared database such as Redis, since a store in one server's memory breaks as soon as there are two servers (Chapter 1 discusses scaling, <a class="secref" href="#sec-scaling-ws"></a>).
+</p>
+<figure class="diagram" id="f4-session-compare">
+  <table class="stack">
+    <thead><tr><th></th><th>Server-side session (id in cookie)</th><th>Signed token in a cookie (stateless)</th></tr></thead>
+    <tbody>
+      <tr><td>Where the data lives</td><td>Server store</td><td>In the token</td></tr>
+      <tr><td>Revoke at once</td><td>Yes, delete the record</td><td>No, only by expiry or a deny list</td></tr>
+      <tr><td>Server cost</td><td>A lookup on every request</td><td>A signature check, no lookup</td></tr>
+      <tr><td>Size on the wire</td><td>Tiny</td><td>Larger, sent on every request</td></tr>
+      <tr><td>Scaling</td><td>Needs a shared store</td><td>Any server can verify</td></tr>
+      <tr><td>Stale permissions</td><td>Change at once</td><td>Old until the token expires</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Server-side sessions compared with signed tokens in cookies</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/cookie-session.js"></code></pre>
+<p>
+  Always issue a <strong>new session id at login</strong> (otherwise an attacker who planted an id before login keeps access), set <code>HttpOnly</code>, <code>Secure</code> and <code>SameSite</code>, and give sessions both an idle and an absolute lifetime. CSRF protection for cookie sessions is in <a class="secref" href="#s2-csrf"></a>, and session hardening in <a class="secref" href="#s2-auth"></a>.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Explain the cookie attributes and what each protects against.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Attributes set lifetime, scope and protection. A session cookie should normally be <code>HttpOnly</code>, <code>Secure</code>, <code>SameSite=Lax</code>, scoped by <code>Path</code> and <code>Domain</code> as narrowly as possible, with a bounded lifetime.</p>
+<ul>
+  <li><strong><code>Max-Age</code> or <code>Expires</code>:</strong> without them the cookie ends with the browser session. With them it persists. Short lifetimes limit the damage of a stolen cookie.</li>
+  <li><strong><code>Domain</code> and <code>Path</code>:</strong> limit where it is sent. Omitting <code>Domain</code> keeps it to the exact host, which is safer than sharing it with every subdomain.</li>
+  <li><strong><code>Secure</code>:</strong> HTTPS only, so it cannot be read on the network.</li>
+  <li><strong><code>HttpOnly</code>:</strong> script cannot read it, which limits theft through XSS.</li>
+  <li><strong><code>SameSite</code>:</strong> controls cross-site sending. <code>Lax</code> blocks it on cross-site subrequests, which stops most CSRF. <code>Strict</code> blocks even top-level navigations. <code>None</code> allows it and needs <code>Secure</code>.</li>
+</ul>
+<p><strong>Evidence.</strong> In my demo the <code>HttpOnly</code> cookie was missing from <code>document.cookie</code> but present in the server's header, the <code>Path=/admin</code> cookie was sent only under that path, and from another site only the <code>SameSite=None</code> cookie was sent.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Does <code>HttpOnly</code> stop CSRF? (No. The browser still sends it. That is what <code>SameSite</code> and tokens are for.)</li>
+  <li>Is <code>SameSite</code> enough alone? (It is strong, but add a token or an Origin check for sensitive actions, and note that "same site" includes sibling subdomains.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What are the limits of cookies, and why is "sent on every request" a design problem?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A cookie is limited to about 4 KB, a site can have only dozens, and the browser attaches all matching cookies to every request to that site. So cookies must stay small and hold only what the server needs each time.</p>
+<ul>
+  <li><strong>Bandwidth:</strong> with 3 KB of cookies and 30 requests, about 90 KB goes upstream with no value, and on a slow uplink that is real delay.</li>
+  <li><strong>Server limits:</strong> proxies and servers reject headers that grow too large, which shows up as confusing 400 or 431 errors for certain users.</li>
+  <li><strong>Security:</strong> everything in a cookie travels on each request and is visible in logs unless protected.</li>
+  <li><strong>Silent loss:</strong> an oversized cookie is dropped without an error, as in my demo.</li>
+</ul>
+<p><strong>What I do.</strong> Store an id and keep the data on the server. Use <code>Path</code> to narrow where it is sent. Move browser-only preferences to <code>localStorage</code>. Audit cookies, because analytics tags often add many. For static assets on large-cookie sites, consider a separate cookieless domain, which matters less on HTTP/2 because headers are compressed.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why use a cookie for a theme at all? (So the server can render the right theme on the first byte and avoid a flash.)</li>
+  <li>How do you debug a 431 error? (Check the total size of cookies in the request headers and remove the large or duplicated ones.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do cookie-based sessions work, and how do they compare with JWTs?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> The server creates a session record, sends only a random id in an <code>HttpOnly</code> cookie, and looks it up on every request. A JWT carries the data and a signature in the token, so the server needs no lookup but also cannot revoke it early.</p>
+<ul>
+  <li><strong>Flow:</strong> the user logs in, the server stores the session and sets the cookie, the browser returns it, the server resolves the id, and logout deletes the record.</li>
+  <li><strong>Session strengths:</strong> instant revocation, small cookie, permissions that change at once, and data that stays server side.</li>
+  <li><strong>Session costs:</strong> a store lookup per request, and a shared store (Redis) once there is more than one server.</li>
+  <li><strong>JWT strengths:</strong> stateless verification by any service, which suits many services and short-lived access tokens.</li>
+  <li><strong>JWT costs:</strong> no early revocation, larger size, and stale claims until expiry.</li>
+</ul>
+<p><strong>My default.</strong> Server-side sessions with a hardened cookie for a normal web app. For many services, short-lived JWT access tokens with a refresh token that can be revoked. In my demo, once the server cleared its sessions, the same cookie was refused on the next request. Chapter 2 covers the attacks (fixation, CSRF) and hardening.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is session fixation? (An attacker plants a known id before login. Issue a new id at login to prevent it.)</li>
+  <li>How do you log a user out everywhere? (Delete all their session records, or bump a version stored with the user.)</li>
+  <li>Where would you keep the sessions with ten servers? (A shared store such as Redis, with a TTL equal to the session lifetime.)</li>
+</ul>
+</div>
+</div>
