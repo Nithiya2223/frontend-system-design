@@ -896,3 +896,843 @@ sequenceDiagram
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 4.6 -->
+<h2 id="s4-idb">IndexedDB</h2>
+<p class="overview">IndexedDB is the browser's own database: asynchronous, transactional, indexed, able to store large structured data and files, and available in workers. This topic covers its data model, its API and wrapper libraries, transactions, versioning and migrations, capacity and performance, offline-first design with a write queue, and when to choose it over <code>localStorage</code>.</p>
+
+<h3 id="s4-idb-model">The data model: databases, object stores, keys and indexes</h3>
+<p>
+  An origin can have several <strong>databases</strong>, each with a name and an integer <strong>version</strong>. A database holds <strong>object stores</strong>, which are like tables, but each record is a JavaScript value that the browser copies with the <em>structured clone</em> algorithm. That includes objects, arrays, dates, <code>Map</code> and <code>Set</code>, <code>Blob</code>, <code>File</code> and <code>ArrayBuffer</code>, and excludes functions and DOM nodes. Each record has a <strong>key</strong>, taken from a field (<code>keyPath</code>), generated (<code>autoIncrement</code>), or supplied on each write. An <strong>index</strong> is a second way to look records up by another field, kept in sync automatically (<a class="figref" href="#f4-idb-model"></a>).
+</p>
+<figure class="diagram" id="f4-idb-model">
+  <pre class="mermaid">
+flowchart TB
+  D["Database shop, version 2"] -->|"contains"| O["Object store orders, key id"]
+  D -->|"contains"| X["Object store outbox, key uuid"]
+  O -->|"lookup by"| I1["Index byStatus"]
+  O -->|"range query on"| I2["Index byTotal"]
+  O -->|"holds"| R["Records: structured clones of objects"]
+  </pre>
+  <figcaption>The structure of an IndexedDB database: stores, records and indexes</figcaption>
+  <p class="credit">Concept: the database, object store and index structure in MDN's "Using IndexedDB" guide. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  Compared with a relational database: there are no joins, no SQL and no foreign keys, and queries are by key, by index, or by a <strong>range</strong> (<code>IDBKeyRange.bound(100, 102)</code>) or a <strong>cursor</strong> that walks records in order. Anything more complex, such as joining orders to customers, you do in code, or with a library. Keys may be numbers, strings, dates, binary data or arrays, and they are sorted, which is what makes ranges work.
+</p>
+
+<h3 id="s4-idb-api">The asynchronous API and a small wrapper</h3>
+<p>
+  The native API is <strong>asynchronous</strong>: you never block the page. It is also old-fashioned. Each operation returns a <em>request</em> object, and you listen for <code>success</code> and <code>error</code> events (<a class="figref" href="#f4-idb-ops"></a> lists the operations). A thin wrapper turns requests into promises. The 25-line wrapper below does that, and it is the idea behind the <code>idb</code> library.
+</p>
+<figure class="diagram" id="f4-idb-ops">
+  <table class="stack">
+    <thead><tr><th>Operation</th><th>What it does</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td><code>add(value, key?)</code></td><td>Insert a new record</td><td>Fails if the key already exists</td></tr>
+      <tr><td><code>put(value, key?)</code></td><td>Insert or replace</td><td>The usual write</td></tr>
+      <tr><td><code>get(key)</code></td><td>One record by key</td><td>Resolves to <code>undefined</code> if missing</td></tr>
+      <tr><td><code>getAll(range?, count?)</code></td><td>Many records</td><td>Faster than a cursor, but loads them all into memory</td></tr>
+      <tr><td><code>index(name).getAll(range)</code></td><td>Records by an indexed field</td><td>Fast, reads only the matches</td></tr>
+      <tr><td><code>openCursor()</code></td><td>Walk records one by one, and update or delete them</td><td>For large sets and migrations</td></tr>
+      <tr><td><code>count()</code>, <code>delete(key)</code>, <code>clear()</code></td><td>Count, remove one, remove all</td><td>Part of a transaction</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The main IndexedDB operations</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/mini-idb.js"></code></pre>
+<p>
+  Keep one more point in mind: <strong>"asynchronous" does not mean "free"</strong>. The browser does the disk work off the main thread, but copying your objects into storage (structured clone) and the callbacks run on your thread. A later subtopic measures it.
+</p>
+
+<h3 id="s4-idb-tx">Transactions</h3>
+<p>
+  Every read and write happens inside a <strong>transaction</strong> over one or more stores, opened as <code>readonly</code> or <code>readwrite</code> (a third kind, <code>versionchange</code>, is used for upgrades). A transaction is <strong>atomic</strong>: when it completes, all its writes are stored, and if it fails or you call <code>abort()</code> none are. The demo writes two records and throws an error before the transaction commits. Afterwards the count of stored records had not changed. This is what makes it safe to update several stores at once, for example "save the order and remove it from the outbox". <a class="figref" href="#f4-idb-tx"></a> shows the life of a transaction.
+</p>
+<figure class="diagram" id="f4-idb-tx">
+  <pre class="mermaid">
+stateDiagram-v2
+  [*] --> Active : db.transaction is called
+  Active --> Active : requests are made
+  Active --> Committing : no requests left when the task ends
+  Committing --> Complete : disk write finished
+  Active --> Aborted : abort or an error
+  Complete --> [*] : oncomplete fires
+  Aborted --> [*] : onabort fires
+  </pre>
+  <figcaption>The life of an IndexedDB transaction: it commits by itself when it has nothing left to do</figcaption>
+</figure>
+<p>
+  The biggest trap: a transaction <strong>commits automatically as soon as the browser has no pending requests for it</strong>. If you <code>await</code> something that is not an IndexedDB request inside it, such as <code>fetch()</code> or a timer, the transaction finishes while you wait, and the next write fails with <code>TransactionInactiveError</code>. The pattern is: read from the network first, then open the transaction and write, all in one go. Other rules: keep transactions short, because a long <code>readwrite</code> blocks other writers on the same stores; do not hold one open across user interaction; and handle <code>QuotaExceededError</code> on writes.
+</p>
+
+<h3 id="s4-idb-version">Versioning and migrations</h3>
+<p>
+  The database has a version number, and the schema (stores and indexes) can change <em>only</em> inside the <code>upgrade</code> callback, which runs when you open the database with a higher version than the one on disk. The callback receives the <code>oldVersion</code>, so one function can migrate from any past version: <code>if (oldVersion &lt; 2) { ... }</code> blocks run in order (<a class="figref" href="#f4-idb-upgrade"></a>). In the demo, opening version 2 added an index and rewrote every existing record to add a currency field, in the same transaction, so a failure rolls the whole upgrade back.
+</p>
+<figure class="diagram" id="f4-idb-upgrade">
+  <pre class="mermaid">
+flowchart TB
+  A["open with version N"] -->|"compare"| B{"Stored version?"}
+  B -->|"same"| C["Open as it is"]
+  B -->|"older or none"| D["Run upgrade with oldVersion"]
+  D -->|"if oldVersion below 1"| E["Create stores and indexes"]
+  D -->|"if oldVersion below 2"| F["Add index, rewrite records"]
+  E -->|"then"| C
+  F -->|"then"| C
+  B -->|"newer than N"| G["Error: the app is older than the data"]
+  </pre>
+  <figcaption>Opening a database: the upgrade callback migrates from whichever version is stored</figcaption>
+</figure>
+<p>
+  The practical points. Never edit an old migration block, add a new one. Keep migrations idempotent and fast, because the page is blocked from using the database until they finish. Expect <strong>blocked upgrades</strong>: if another tab still has the old version open, the upgrade waits, so listen for <code>versionchange</code> in every tab and close the connection. And allow for a user running an <em>older</em> app against newer data (the error branch), for example after a rollback. An unrecoverable database can be deleted and rebuilt from the server, which is a good reason to treat the local database as a cache whenever the server holds the truth.
+</p>
+
+<h3 id="s4-idb-perf">Capacity, speed and the right batch size</h3>
+<p>
+  IndexedDB's quota is large: a share of the free disk, often hundreds of megabytes to gigabytes (<a class="secref" href="#s4-quota"></a>), against about 5 MB for <code>localStorage</code>. The demo stored 200,000 records (about 20 MB as JSON) in IndexedDB, and <code>localStorage</code> threw <code>QuotaExceededError</code>. But IndexedDB is <strong>not automatically faster</strong>. For 10,000 small rows the demo's index query took about 50 ms, including opening a transaction, while parsing the same data from a <code>localStorage</code> string and filtering took about 3 ms. For a small set that fits in memory, a parsed array is hard to beat. The database wins on size, on partial reads (read 10 records without loading all), on indexes, on atomic writes and on not blocking the page with a huge string.
+</p>
+<p>
+  The last point needs care. Writing 200,000 records in one loop froze the page for about 1.5 seconds, because the browser copies every object on <em>your</em> thread as you issue the writes, even though the disk work is asynchronous. The same data written in batches of 2,000, with a pause between batches, had a longest frozen moment of about 24 ms. So: <strong>write in batches of a few thousand records and yield between them</strong>, use <code>getAll</code> with a range or an index and not a full scan, and keep records small, because the clone cost grows with size.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/indexeddb.js"></code></pre>
+<figure class="diagram" id="f4-idb-perf">
+  <table class="stack">
+    <thead><tr><th>Measured in the demo</th><th>Result</th><th>Lesson</th></tr></thead>
+    <tbody>
+      <tr><td>10,000 rows, index query for "open"</td><td>about 50 ms</td><td>Includes transaction set-up. Not faster for small data</td></tr>
+      <tr><td>10,000 rows, parse a <code>localStorage</code> string and filter</td><td>about 3 ms</td><td>Fast while the data is small and fits the 5 MB limit</td></tr>
+      <tr><td>200,000 rows (about 20 MB) in <code>localStorage</code></td><td><code>QuotaExceededError</code></td><td>The limit, not the speed, forces IndexedDB</td></tr>
+      <tr><td>200,000 rows in IndexedDB, one loop</td><td>stored, but page frozen about 1.5 s</td><td>Cloning happens on your thread</td></tr>
+      <tr><td>The same, in batches of 2,000</td><td>longest freeze about 24 ms</td><td>Batch and yield</td></tr>
+      <tr><td>Two writes then an error in one transaction</td><td>0 records kept</td><td>Transactions are atomic</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Capacity and speed measured in the IndexedDB demo (direction, not a promise)</figcaption>
+</figure>
+
+<h3 id="s4-idb-libs">Wrapper libraries: idb and Dexie</h3>
+<p>
+  Most teams use a library. <strong><code>idb</code></strong> is a very thin promise wrapper around the native API (about 1 KB): it keeps the model of stores, indexes and transactions and removes the request and event ceremony. <strong>Dexie</strong> is a higher-level library with a query builder (<code>where('status').equals('open')</code>), a compact schema syntax with versions, hooks and live queries that re-render the UI when data changes, and it is a common choice for offline-first apps. Others exist: <code>localForage</code> offers a <code>localStorage</code>-like API on top of IndexedDB, and some apps run SQLite compiled to WebAssembly on top of the Origin Private File System for relational queries (VERIFY maturity). <a class="figref" href="#f4-idb-libs"></a> compares the common choices. The file shows the same two-version schema in both <code>idb</code> and Dexie.
+</p>
+<figure class="diagram" id="f4-idb-libs">
+  <table class="stack">
+    <thead><tr><th>Choice</th><th>Level</th><th>Strength</th><th>Cost</th></tr></thead>
+    <tbody>
+      <tr><td>Native API</td><td>Lowest</td><td>No dependency, full control</td><td>Verbose, easy to get transactions wrong</td></tr>
+      <tr><td><code>idb</code></td><td>Thin wrapper</td><td>Promises, tiny, same concepts as the native API</td><td>You still manage stores and transactions</td></tr>
+      <tr><td>Dexie</td><td>Query builder</td><td>Readable queries, schema versions, live queries</td><td>A bigger library and its own concepts</td></tr>
+      <tr><td><code>localForage</code></td><td>Key-value facade</td><td>Simple get and set, falls back to other stores</td><td>No indexes or queries</td></tr>
+      <tr><td>SQLite in WebAssembly</td><td>Full SQL</td><td>Joins and relational queries on the client</td><td>Download size, setup, newer approach</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Ways to use IndexedDB from simple to powerful</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/idb-and-dexie.js"></code></pre>
+
+<h3 id="s4-idb-offline">Offline-first apps and the outbox pattern</h3>
+<p>
+  An <strong>offline-first</strong> app treats the local database as the place the UI reads and writes, and the network as a background sync, so it works the same with no connection. Reads come from IndexedDB (often shown at once, then refreshed from the server). Writes go into an <strong>outbox</strong>: a store of pending actions, saved before anything else happens, so a closed tab or a dropped connection loses nothing. A sync loop sends the outbox when the network returns, and removes an item <em>only after</em> the server confirms it (<a class="figref" href="#f4-outbox"></a>).
+</p>
+<figure class="diagram" id="f4-outbox">
+  <pre class="mermaid">
+sequenceDiagram
+  participant U as User
+  participant A as App
+  participant O as Outbox in IndexedDB
+  participant S as Server
+  U->>A: Add a todo while offline
+  A->>O: Save the action with an idempotency key
+  A-->>U: Show it at once as pending
+  Note over A: The network returns
+  A->>S: Send the action with its key
+  S-->>A: Confirmed
+  A->>O: Delete the item
+  </pre>
+  <figcaption>The outbox pattern: write locally first, sync later, delete only after confirmation</figcaption>
+</figure>
+<p>
+  Two details make it correct. <strong>Idempotency keys</strong>: the response may be lost after the server saved the action, so the client sends it again, and the server must recognise the key and not apply it twice. In the demo the server received four requests and stored three todos. <strong>Conflict handling</strong>: if two devices edited the same record offline, the server needs a rule: last write wins (simple, can lose data), a version check that rejects an old write, field-level merging, or a data type that merges by design (a CRDT) for collaborative documents. Retries should use exponential backoff (Chapter 1, <a class="secref" href="#sec-retries"></a>). Where supported, the Background Sync API and a service worker can run the flush even after the tab closes (VERIFY support). Chapter 3 covers the connection side of offline design (<a class="secref" href="#s3-offline"></a>).
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/offline-outbox.js"></code></pre>
+
+<h3 id="s4-idb-choose">When to choose IndexedDB over localStorage</h3>
+<p>
+  The honest summary: <code>localStorage</code> for small, simple, rarely changing values, IndexedDB the moment any of the conditions in <a class="figref" href="#f4-idb-vs-ls"></a> applies. Moving later is possible but means a migration, so decide with the expected data size in mind.
+</p>
+<figure class="diagram" id="f4-idb-vs-ls">
+  <table class="stack">
+    <thead><tr><th>Requirement</th><th><code>localStorage</code></th><th>IndexedDB</th></tr></thead>
+    <tbody>
+      <tr><td>More than a few MB</td><td>No, about 5 MB</td><td>Yes, a share of the disk</td></tr>
+      <tr><td>Structured data, dates, binary files</td><td>Strings only</td><td>Structured clone, Blob, File</td></tr>
+      <tr><td>Query by field, ranges, sorting</td><td>No, scan and parse</td><td>Indexes and ranges</td></tr>
+      <tr><td>Do not block the page</td><td>Synchronous</td><td>Asynchronous (batch large writes)</td></tr>
+      <tr><td>Used in a worker or service worker</td><td>Not available</td><td>Available</td></tr>
+      <tr><td>Atomic multi-record updates</td><td>No</td><td>Transactions</td></tr>
+      <tr><td>Simplicity, a few flags</td><td>Best</td><td>More code, versioning to maintain</td></tr>
+      <tr><td>Sync across tabs with an event</td><td><code>storage</code> event</td><td>No built-in event, use <code>BroadcastChannel</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>localStorage and IndexedDB compared by requirement</figcaption>
+</figure>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. When would you use IndexedDB instead of localStorage?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> When the data is large, structured, queried, needed in a worker, or must be written without blocking the page. <code>localStorage</code> is for a few small strings.</p>
+<ul>
+  <li><strong>Size:</strong> IndexedDB has a quota that is a share of free disk, while <code>localStorage</code> stops at about 5 MB. In my test 200,000 records stored fine in IndexedDB and threw in <code>localStorage</code>.</li>
+  <li><strong>Structure and queries:</strong> objects, dates, files and blobs, with indexes and ranges, so I can read ten records without loading ten thousand.</li>
+  <li><strong>Async and workers:</strong> it does not block the main thread for the disk part, and it works in service workers.</li>
+  <li><strong>Transactions:</strong> several writes succeed together or not at all.</li>
+</ul>
+<p><strong>What it is not.</strong> It is not faster for small data. For 10,000 small rows, parsing a string and filtering took about 3 ms, while an index query took about 50 ms with set-up. I choose it for capacity, structure and safety, not for speed.</p>
+<p><strong>Cost.</strong> More code, versioned schemas and migrations, and careful batching. A wrapper such as <code>idb</code> or Dexie removes most of the ceremony.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What can you store? (Anything the structured clone algorithm supports: objects, arrays, dates, Blob, File, ArrayBuffer. Not functions or DOM nodes.)</li>
+  <li>Is IndexedDB secure? (No more than <code>localStorage</code> against XSS: script on the page can read it.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do IndexedDB transactions and schema versions work, and what are the common bugs?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> All access is through transactions, which are atomic and commit on their own when no requests are pending. The schema changes only in an upgrade callback that runs when you open a higher version.</p>
+<ul>
+  <li><strong>Atomic:</strong> all writes in a transaction persist, or none do. An error or <code>abort()</code> rolls back.</li>
+  <li><strong>Auto-commit:</strong> the transaction ends when its requests are done. Awaiting a <code>fetch</code> or a timer inside it lets it finish, and the next write throws <code>TransactionInactiveError</code>. Fetch first, then write in one transaction.</li>
+  <li><strong>Upgrade:</strong> <code>onupgradeneeded</code> gets <code>oldVersion</code>. I write <code>if (oldVersion &lt; n)</code> blocks in order, add a block for each new change and never edit an old one.</li>
+  <li><strong>Blocked upgrades:</strong> another tab holding the old version stops the upgrade. Handle <code>versionchange</code> by closing the connection.</li>
+  <li><strong>Downgrades:</strong> opening an older version than the stored one fails, which happens after a rollback.</li>
+</ul>
+<p><strong>Other bugs.</strong> Long <code>readwrite</code> transactions blocking others, writing a huge batch in one loop (my test froze the page for about 1.5 s, and batches of 2,000 cut that to about 24 ms), and forgetting that the browser may evict data under pressure.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if a migration throws? (The upgrade transaction aborts, the version does not change and the open fails. Test migrations with old data.)</li>
+  <li>Can you change an index later? (Only in an upgrade. Delete and recreate it.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How would you design offline writes with IndexedDB?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Use an outbox. Save each user action to a local store first, show it as pending, and sync when the network is back. Remove an item only after the server confirms, and make the server ignore repeats.</p>
+<ol>
+  <li><strong>Local first:</strong> the UI reads and writes IndexedDB, so it behaves the same offline.</li>
+  <li><strong>Outbox record:</strong> action type, payload, a client-generated id (an idempotency key), timestamp and a retry count.</li>
+  <li><strong>Sync loop:</strong> triggered by the <code>online</code> event, app start, a timer or Background Sync. Send in order if actions depend on each other, with backoff and a cap on retries.</li>
+  <li><strong>Idempotency:</strong> the same key sent twice has the effect of once. In my demo the server saw four requests and stored three todos.</li>
+  <li><strong>Reconcile:</strong> replace the temporary client id with the server id, and refresh affected data.</li>
+  <li><strong>Conflicts:</strong> choose last-write-wins, version checks, or merge rules, and show the user when a write was rejected.</li>
+</ol>
+<p><strong>Also design.</strong> Storage limits and cleanup. Clearing the outbox and local data on logout. Showing sync status ("3 changes waiting"). Handling a permanently failing item without blocking the rest.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if the tab closes mid-sync? (The item is still in the outbox and is sent again, which idempotency makes safe.)</li>
+  <li>How do you test it? (Throttle or disconnect in DevTools, and simulate a lost response.)</li>
+  <li>When is it too much? (If users rarely lose connection, a simple retry with a clear error may be enough.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 4.7 -->
+<h2 id="s4-compare">Storage comparison, quota and eviction</h2>
+<p class="overview">With each store covered, this topic puts them side by side in one master table, explains how much each can hold and when the browser may delete data, and gives a way to choose by requirement.</p>
+
+<h3 id="s4-master">The master comparison table</h3>
+<p>
+  <a class="figref" href="#f4-master"></a> compares the five browser stores plus plain JavaScript memory on the properties that decide the choice. The Cache API stores request and response pairs, and is covered with service workers (<a class="secref" href="#s4-cache-api"></a>). Security exposure follows Chapter 2: anything readable by script is open to XSS (<a class="secref" href="#s2-storage"></a>), and anything sent automatically needs CSRF protection.
+</p>
+<figure class="diagram" id="f4-master">
+  <table class="stack">
+    <thead><tr><th>Store</th><th>Capacity</th><th>Persistence</th><th>Scope</th><th>API</th><th>Sent to server</th><th>Security exposure</th><th>Best use</th></tr></thead>
+    <tbody>
+      <tr><td>Cookies</td><td>About 4 KB each, dozens per site</td><td>Session, or until expiry (max 400 days in Chrome)</td><td>Site, by domain and path</td><td>Sync string</td><td>Yes, every matching request</td><td>HttpOnly hides from script. Needs CSRF care</td><td>Session id, server-needed flags</td></tr>
+      <tr><td><code>localStorage</code></td><td>About 5 MB</td><td>Until cleared</td><td>Origin, all tabs</td><td>Sync strings</td><td>No</td><td>Readable by any script</td><td>Small preferences</td></tr>
+      <tr><td><code>sessionStorage</code></td><td>About 5 MB</td><td>Until the tab closes</td><td>One tab and origin</td><td>Sync strings</td><td>No</td><td>Readable by any script</td><td>Wizard and tab state</td></tr>
+      <tr><td>IndexedDB</td><td>Large, share of disk quota</td><td>Until cleared or evicted</td><td>Origin, also in workers</td><td>Async, transactional</td><td>No</td><td>Readable by any script</td><td>Large structured and offline data</td></tr>
+      <tr><td>Cache API</td><td>Large, same quota as IndexedDB</td><td>Until deleted or evicted</td><td>Origin, pages and workers</td><td>Async promises</td><td>No (it stores responses)</td><td>Readable by script. Do not cache private responses carelessly</td><td>Assets, API responses, offline pages</td></tr>
+      <tr><td>JavaScript memory</td><td>Device memory</td><td>Until reload</td><td>One page</td><td>Plain variables</td><td>No</td><td>Readable only while the page lives</td><td>Tokens in transit, query results, UI state</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Master comparison of browser storage options</figcaption>
+</figure>
+<p>
+  Read the table in three passes. <strong>Does the server need it?</strong> Only cookies travel. <strong>How long and how big?</strong> Memory and <code>sessionStorage</code> are short, <code>localStorage</code> is small, IndexedDB and the Cache API are large. <strong>Can a background thread use it?</strong> <a class="figref" href="#f4-worker-access"></a> adds the worker view.
+</p>
+<figure class="diagram" id="f4-worker-access">
+  <table class="stack">
+    <thead><tr><th>Store</th><th>Window</th><th>Web worker</th><th>Service worker</th></tr></thead>
+    <tbody>
+      <tr><td><code>localStorage</code>, <code>sessionStorage</code></td><td>Yes</td><td>No</td><td>No</td></tr>
+      <tr><td>Cookies</td><td><code>document.cookie</code></td><td>No</td><td>Not directly. The Cookie Store API may help (VERIFY)</td></tr>
+      <tr><td>IndexedDB</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+      <tr><td>Cache API</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Which storage can be reached from which kind of script</figcaption>
+</figure>
+
+<h3 id="s4-quota">Storage quota and eviction behaviour</h3>
+<p>
+  The browser lets each origin store a limited amount in IndexedDB, the Cache API and similar stores, shared between them, and it may delete data when the device is short of space. Both rules differ by browser and version, so the ideas matter more than the numbers. In Chrome an origin can use a large share of free disk space, Safari and Firefox set their own limits, and several browsers cap or clear script-writable storage for sites the user has not visited for a while (VERIFY each browser's current rules, for example in MDN's storage quotas page). The script reads the real numbers with <code>navigator.storage.estimate()</code>: in the demo the quota was about 6 GB, 30 MB of IndexedDB plus 10 MB of the Cache API showed up as 40 MB of usage, and the report split usage by type.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/storage-quota.js"></code></pre>
+<p>
+  Storage is <strong>best-effort</strong> by default: under pressure the browser removes whole origins, least recently used first, without asking, and the data of one origin is deleted all together. An app can ask to be <strong>persistent</strong> with <code>navigator.storage.persist()</code>, and then the browser will not evict it without the user's action. The browser decides whether to grant it, based on signals such as the site being installed, bookmarked or often used, and in the demo headless Chromium declined. <a class="figref" href="#f4-eviction-flow"></a> shows the logic.
+</p>
+<figure class="diagram" id="f4-eviction-flow">
+  <pre class="mermaid">
+flowchart TB
+  A["Device is low on space"] -->|"browser checks each origin"| B{"Persistent storage granted?"}
+  B -->|"yes"| C["Kept, unless the user clears it"]
+  B -->|"no, best effort"| D["Origins ordered by last use"]
+  D -->|"oldest first"| E["The whole origin's data is deleted"]
+  F["Write exceeds the origin quota"] -->|"browser rejects"| G["QuotaExceededError"]
+  </pre>
+  <figcaption>When storage is removed: best-effort data goes first, persistent data stays</figcaption>
+  <p class="credit">Concept: the quota and eviction model in MDN's "Storage quotas and eviction criteria" and web.dev's "Storage for the web". Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  What this means in code. Check <code>estimate()</code> before saving something large. Catch <code>QuotaExceededError</code> and free space (delete old caches) or tell the user. Request <code>persist()</code> for data that is expensive or impossible to recreate, such as unsent offline drafts. Treat everything else as a <strong>cache</strong>: the app must start correctly when it is gone. And never assume a download of 500 MB is allowed, since the quota may be much lower on a phone.
+</p>
+
+<h3 id="s4-select">Choosing a store by requirement</h3>
+<p>
+  <a class="figref" href="#f4-choose-store"></a> inverts the master table: start from the requirement and read the answer. Combine stores when requirements mix: a session cookie for identity, IndexedDB for the data, memory for the query results shown now.
+</p>
+<figure class="diagram" id="f4-choose-store">
+  <table class="stack">
+    <thead><tr><th>Requirement</th><th>Choose</th><th>Reason</th></tr></thead>
+    <tbody>
+      <tr><td>The server must know it on every request</td><td>Cookie</td><td>The only store the browser sends by itself</td></tr>
+      <tr><td>A credential that script must not read</td><td>HttpOnly cookie</td><td>Hidden from <code>document.cookie</code></td></tr>
+      <tr><td>A small preference kept across visits</td><td><code>localStorage</code></td><td>Simple, no bandwidth cost</td></tr>
+      <tr><td>State of one tab's flow</td><td><code>sessionStorage</code> or memory</td><td>Dies with the tab, no cross-tab clashes</td></tr>
+      <tr><td>Thousands of records, queried or sorted</td><td>IndexedDB</td><td>Indexes, transactions, large quota</td></tr>
+      <tr><td>Files or media saved by the app</td><td>IndexedDB or the Cache API</td><td>Binary data, large quota</td></tr>
+      <tr><td>Static assets or API responses for offline use</td><td>Cache API through a service worker</td><td>Request and response pairs with strategies</td></tr>
+      <tr><td>Data used by a worker</td><td>IndexedDB or the Cache API</td><td>The synchronous stores are not available there</td></tr>
+      <tr><td>Short-lived values a script holds</td><td>Memory</td><td>Fastest and leaves nothing behind</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Choosing a browser store from the requirement</figcaption>
+</figure>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Compare cookies, localStorage, sessionStorage, IndexedDB and the Cache API.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> They differ in size, lifetime, scope, whether they are synchronous, and whether they travel to the server. I choose by asking what the data is, who needs it and how long it lives.</p>
+<ul>
+  <li><strong>Cookies:</strong> about 4 KB each, sent with every matching request, can be <code>HttpOnly</code>. Use for session ids and server-needed flags.</li>
+  <li><strong><code>localStorage</code>:</strong> about 5 MB, persistent, shared by tabs, synchronous strings, readable by any script. Use for small preferences.</li>
+  <li><strong><code>sessionStorage</code>:</strong> same API, per tab, gone when the tab closes. Use for wizard state and OAuth temporaries.</li>
+  <li><strong>IndexedDB:</strong> a large quota, asynchronous, structured, indexed, transactional, works in workers. Use for big or offline data.</li>
+  <li><strong>Cache API:</strong> stores response pairs, asynchronous, large quota, driven by a service worker. Use for assets and offline pages.</li>
+</ul>
+<p><strong>Cross-cutting facts.</strong> Only cookies are sent to the server. Only <code>HttpOnly</code> cookies are hidden from script, so everything else is exposed to XSS. IndexedDB and the Cache API are available in workers, while the Web Storage pair is not. All except cookies are cleared with the site data, and some can be evicted under pressure.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Which would you use for an offline email client? (IndexedDB for messages, the Cache API for the shell, a cookie for the session.)</li>
+  <li>What is the size order? (Memory is limited by the device, then IndexedDB and Cache API by quota, then localStorage at about 5 MB, then cookies at about 4 KB.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do storage quotas and eviction work, and how should an app cope?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Each origin gets a quota shared by IndexedDB, the Cache API and similar stores, and the browser can delete an origin's data when the device is short of space. Apps must expect both.</p>
+<ul>
+  <li><strong>Quota:</strong> a share of free disk space, different per browser and device. <code>navigator.storage.estimate()</code> reports usage and quota. In my demo the quota was about 6 GB. <code>localStorage</code> has its own smaller limit.</li>
+  <li><strong>Over quota:</strong> a write throws <code>QuotaExceededError</code>.</li>
+  <li><strong>Eviction:</strong> storage is best-effort by default. Under pressure the browser deletes whole origins, least recently used first. Some browsers also clear script-writable data for sites not visited for some time (VERIFY).</li>
+  <li><strong>Persistence:</strong> <code>navigator.storage.persist()</code> asks the browser to protect the data. It may be refused.</li>
+</ul>
+<p><strong>How to cope.</strong> Treat stored data as a cache wherever the server has the truth, so a missing database means a re-download and not a bug. Catch quota errors and clean up old caches. Request persistence for irreplaceable data such as unsent drafts. Keep an eye on usage, and expire old entries yourself instead of waiting for the browser.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Does clearing cookies clear IndexedDB? (Not necessarily. "Clear site data" does both, but the options can be separate.)</li>
+  <li>Is private browsing different? (Usually storage is temporary and removed when the window closes, and the quota can be smaller.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. Where would you store each of these: an auth session, a theme, a 50 MB map for offline use, a multi-step form draft, and API responses for the feed?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Match each to its requirements, then name the failure case.</p>
+<ul>
+  <li><strong>Auth session:</strong> an <code>HttpOnly</code>, <code>Secure</code>, <code>SameSite</code> cookie holding a session id. The server needs it on each request and script must not read it.</li>
+  <li><strong>Theme:</strong> <code>localStorage</code>. Small, not sensitive, kept across visits. If the server renders the page in the theme, also a cookie so there is no flash.</li>
+  <li><strong>50 MB offline map:</strong> the Cache API or IndexedDB (as a blob), filled by a service worker, with <code>persist()</code> requested, a progress display, and a way to delete it. <code>localStorage</code> cannot hold it.</li>
+  <li><strong>Multi-step form draft:</strong> <code>sessionStorage</code> if it should vanish with the tab, or IndexedDB or <code>localStorage</code> with a draft id if it should survive a restart. No secrets in it.</li>
+  <li><strong>Feed responses:</strong> memory for the screen now, through a query cache with a stale time, with the HTTP cache and possibly IndexedDB for instant reopen. Chapter 3 and the later topics in this chapter cover the details.</li>
+</ul>
+<p><strong>Failure cases I mention.</strong> The quota is full, storage is blocked, data is old after a release, and the user logs out on a shared device.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if the map download is interrupted? (Resume with range requests, or keep chunks and verify them.)</li>
+  <li>How do you secure the draft? (Store no secrets, clear it on logout and expire it.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 4.8 -->
+<h2 id="s4-normalization">Normalization of client-side data</h2>
+<p class="overview">An API usually returns nested trees, but a UI that shows the same user, product or post in several places needs one copy of each. This topic shows the problem with nested data, the standard fix (entities by id), how to normalize and denormalize in code, how libraries handle it, and how it relates to database normalization.</p>
+
+<h3 id="s4-norm-problem">The problem with nested, duplicated data</h3>
+<p>
+  A typical response looks like this: a list of posts, each with its author, and each post with comments that each have an author. The same person, Asha, appears three times in the tree (<a class="figref" href="#f4-nested"></a>). That is fine for rendering once. The trouble starts when the data changes. If Asha renames herself and you update the first copy you find, the screen shows two names for one person, and the UI contradicts itself until the next fetch. The script reproduces it: after updating one copy, the three places showed "Asha K", "Asha" and "Asha".
+</p>
+<figure class="diagram" id="f4-nested">
+  <pre class="mermaid">
+flowchart TB
+  P1["Post 1"] -->|"author"| A1["Copy of Asha"]
+  P1 -->|"comment 2"| A2["Copy of Asha"]
+  P2["Post 2"] -->|"author"| A3["Copy of Asha"]
+  A1 -->|"update only this copy"| X["The other two are stale"]
+  </pre>
+  <figcaption>Nested data repeats one user in several places, and an update reaches only one copy</figcaption>
+</figure>
+<p>
+  The same issue causes wasted memory (many copies), expensive updates (walk the tree to find every copy), awkward lookups (find a comment by id means searching every post), and bugs where a list and a detail view disagree. All of them come from storing one fact in many places.
+</p>
+
+<h3 id="s4-norm-shape">Entities by id: the byId and allIds shape</h3>
+<p>
+  <strong>Normalizing</strong> means storing each kind of object in its own table-like map, keyed by id, and replacing nested objects with ids that point to them. The usual shape has two parts per entity type: <code>byId</code>, an object that maps an id to the record, and <code>allIds</code>, an array that keeps the order (<a class="figref" href="#f4-norm-shape"></a>). Lookup by id is instant, order is explicit, and the author of every post is the <em>same</em> record.
+</p>
+<figure class="diagram" id="f4-norm-shape">
+  <pre class="mermaid">
+flowchart LR
+  PS["posts.byId.p1"] -->|"authorId u1"| US["users.byId.u1"]
+  PS -->|"commentIds c1, c2"| CS["comments.byId.c2"]
+  CS -->|"authorId u1"| US
+  P2["posts.byId.p2"] -->|"authorId u1"| US
+  </pre>
+  <figcaption>Normalized state: records point to each other by id and each user exists once</figcaption>
+  <p class="credit">Concept: the normalized state shape recommended in the Redux documentation ("Normalizing State Shape"). Redrawn from scratch, no image copied.</p>
+</figure>
+<pre><code class="language-javascript">// The normalized state for the example. Order lives in allIds, data in byId, relations are ids.
+const state = {
+  users:    { byId: { u1: { id: 'u1', name: 'Asha' }, u2: { id: 'u2', name: 'Ravi' } }, allIds: ['u1', 'u2'] },
+  comments: { byId: { c1: { id: 'c1', text: 'Nice', authorId: 'u2' } }, allIds: ['c1'] },
+  posts:    { byId: { p1: { id: 'p1', title: 'Caching', authorId: 'u1', commentIds: ['c1'] } }, allIds: ['p1'] },
+};
+// Rename a user: ONE write, and every post and comment that points to u1 shows the new name.
+state.users.byId.u1 = { ...state.users.byId.u1, name: 'Asha K' };</code></pre>
+<p>
+  This shape also makes updates cheap in immutable stores: changing one user replaces one small object and the maps above it, not a tree of posts. And lists such as "search results" or "my feed" become <strong>arrays of ids</strong> that point into the same entities, so a post that appears in two lists is still one record.
+</p>
+
+<h3 id="s4-norm-code">Normalizing and denormalizing in code</h3>
+<p>
+  Two functions do the work (<a class="figref" href="#f4-norm-pipeline"></a>). <strong>Normalize</strong> walks the response, puts every entity into its map and replaces nested objects with ids. <strong>Denormalize</strong>, usually written as <strong>selectors</strong>, rebuilds the nested view that a component wants from the flat maps. The script shows both on the example: after one write to <code>users.byId.u1</code>, the post author, the comment author and the second post's author all showed "Asha K".
+</p>
+<figure class="diagram" id="f4-norm-pipeline">
+  <pre class="mermaid">
+flowchart LR
+  A["API response, a tree"] -->|"normalize"| S["Entity store, by id"]
+  S -->|"selectors"| V["Nested view for a component"]
+  W["Mutation or update"] -->|"change one entity"| S
+  </pre>
+  <figcaption>The data pipeline: normalize on the way in, denormalize with selectors on the way out</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/normalize.js"></code></pre>
+<p>
+  Practical details: merge, do not replace, when an entity arrives again (a list response may carry fewer fields than a detail response, and replacing loses fields). Keep ids as strings or numbers consistently. Memoize selectors so a component does not re-render when the rebuilt object is equal (<a class="secref" href="#s4-selectors"></a>). And decide how to handle <strong>deletes</strong>: removing an entity must also remove its id from every list and relation, otherwise the UI shows a hole.
+</p>
+
+<h3 id="s4-norm-libs">Libraries: normalizr, entity adapters and normalized caches</h3>
+<p>
+  You rarely write the normalizer by hand. <a class="figref" href="#f4-norm-libs"></a> lists the common options and an important difference: some tools normalize for you, and the popular query libraries do not.
+</p>
+<figure class="diagram" id="f4-norm-libs">
+  <table class="stack">
+    <thead><tr><th>Tool</th><th>What it does</th><th>Normalized?</th><th>Note</th></tr></thead>
+    <tbody>
+      <tr><td><code>normalizr</code></td><td>Describe the shape with a schema, get entities by id and a result</td><td>Yes</td><td>A small library that is no longer actively developed (VERIFY), the pattern is what matters</td></tr>
+      <tr><td>Redux Toolkit <code>createEntityAdapter</code></td><td>Ready-made <code>ids</code> and <code>entities</code> state with add, update and remove helpers, plus selectors</td><td>Yes, per entity type</td><td>You still flatten nested responses yourself</td></tr>
+      <tr><td>NgRx Entity</td><td>The same idea for NgRx stores</td><td>Yes</td><td>Adapter with sorting and selectors</td></tr>
+      <tr><td>Apollo Client (GraphQL)</td><td>Cache keyed by type name and id</td><td>Yes, automatically</td><td>Updating one object updates every query that shows it</td></tr>
+      <tr><td>TanStack Query, SWR</td><td>Cache of each query result by its key</td><td>No</td><td>One entity in two query results is stored twice, so update or invalidate both</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Tools that help with normalization, and which ones normalize automatically</figcaption>
+</figure>
+<p>
+  The difference matters in practice. With a query cache that stores each response whole, a mutation must either <strong>invalidate</strong> the affected queries (simple, costs a refetch) or <strong>update</strong> each cached query by hand (fast, easy to miss one). That is why a team that edits shared entities often across many screens moves to a normalized cache (Apollo with GraphQL), or keeps a small normalized store for those entities, and keeps simple pages on plain queries.
+</p>
+
+<h3 id="s4-norm-db">Relation to database normalization, and when to denormalize</h3>
+<p>
+  The idea comes from relational design, where <strong>normal forms</strong> remove redundancy: values are atomic (first normal form), and each fact depends on the key and is stored once (second and third normal form), so an update changes one row. Client normalization is the same principle applied to the state tree. The motive is also the same: one place to update and no contradictions. The difference is the cost model. A database joins on demand and a client rebuilds shapes with selectors, which costs CPU on each render if done carelessly. <a class="figref" href="#f4-norm-vs-denorm"></a> compares the two approaches and says when copying is right.
+</p>
+<figure class="diagram" id="f4-norm-vs-denorm">
+  <table class="stack">
+    <thead><tr><th></th><th>Normalized</th><th>Denormalized (nested or copied)</th></tr></thead>
+    <tbody>
+      <tr><td>Duplication</td><td>None</td><td>Copies of shared data</td></tr>
+      <tr><td>Update one shared entity</td><td>One write</td><td>Find and change every copy</td></tr>
+      <tr><td>Read the view a component needs</td><td>Selector joins it (cost per render, memoize)</td><td>Already the right shape</td></tr>
+      <tr><td>Code complexity</td><td>Higher: schemas, selectors, delete handling</td><td>Lower</td></tr>
+      <tr><td>Right when</td><td>Entities are shared across screens and edited</td><td>Read-only, one screen, a snapshot is the meaning (an order line keeps its price), or a tiny list</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Normalized and denormalized client data compared</figcaption>
+</figure>
+<p>
+  So the rule is not "always normalize". Normalize <strong>entities that several views show and that users edit or that arrive through several endpoints</strong>. Leave a read-only list that one screen renders as it came from the API. A snapshot, such as the price on a past order, <em>should</em> be a copy. Do not normalize because a tutorial says so, and do not avoid it after the first stale-name bug.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What is state normalization and why do it?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Normalizing stores each entity once, in a map keyed by id, and replaces nested objects with ids. It removes duplicate copies, so an update changes one place and every view agrees.</p>
+<ul>
+  <li><strong>Shape:</strong> <code>byId</code> maps ids to records, <code>allIds</code> keeps the order, and relations are id references such as <code>authorId</code> and <code>commentIds</code>.</li>
+  <li><strong>Why:</strong> a nested tree repeats the same user in many places. In my demo, updating one of three copies left the UI showing three different names. After normalizing, one write fixed all three places.</li>
+  <li><strong>Other gains:</strong> cheap lookup by id, small immutable updates, and lists as arrays of ids that share entities.</li>
+  <li><strong>How:</strong> a normalize step on the way in, and selectors that rebuild nested views on the way out.</li>
+</ul>
+<p><strong>Care points.</strong> Merge partial entities instead of replacing them. Handle deletes by removing the id from every list and relation. Memoize selectors so rebuilt objects do not cause extra re-renders.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How is this related to database normalization? (Same principle: store each fact once. The cost model differs, because the client joins with selectors on each render.)</li>
+  <li>What do you do with ordering and pagination? (Keep a list of ids for each list, and append page results to it.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Design the client state for a social feed with posts, authors and comments.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Three entity maps (<code>posts</code>, <code>users</code>, <code>comments</code>) keyed by id, lists of ids for each feed or screen, and selectors that build the view.</p>
+<ul>
+  <li><strong>Entities:</strong> <code>posts.byId</code> holds <code>authorId</code> and <code>commentIds</code>. <code>users.byId</code> and <code>comments.byId</code> likewise.</li>
+  <li><strong>Lists:</strong> <code>feeds.home = { ids: [...], cursor, status }</code>. The same post can be in the home feed and a profile feed, and is still one record.</li>
+  <li><strong>Ingest:</strong> normalize each page of the response, merge entities, append the ids to the list, and store the next cursor.</li>
+  <li><strong>Writes:</strong> a like is an optimistic update to <code>posts.byId[id]</code> with a rollback on failure. A new comment adds an entity and its id to <code>commentIds</code>.</li>
+  <li><strong>Selectors:</strong> <code>selectFeed(state, name)</code> maps ids to posts with authors, memoized.</li>
+  <li><strong>Real time:</strong> a pushed update is normalized the same way, so every list that shows the post updates.</li>
+</ul>
+<p><strong>Details to mention.</strong> Cursor pagination, de-duplicating items that arrive twice, deleting a post everywhere, and a size limit or eviction so the maps do not grow forever.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you avoid showing a deleted user's name? (Keep a tombstone entity or a placeholder in the selector.)</li>
+  <li>Would you use GraphQL? (Its normalized cache does this for you, at the cost of a GraphQL backend.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. When should you not normalize, and how do query libraries differ from normalized caches?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Skip it for read-only data that one screen shows as it arrived, and for snapshots that should stay as they were. Normalize shared, edited entities.</p>
+<ul>
+  <li><strong>Do not normalize:</strong> a read-only table on one page, a report, a small list, or an order line that keeps the price at purchase time. The extra code and selectors add cost with no gain.</li>
+  <li><strong>Normalize:</strong> users, products and posts that appear in many views, are edited, or arrive through several endpoints, especially with real-time updates.</li>
+  <li><strong>Query libraries (TanStack Query, SWR):</strong> cache each response under its key and do not normalize. The same entity can sit in several queries, so after a mutation you invalidate those queries or update each one.</li>
+  <li><strong>Normalized caches (Apollo):</strong> store objects by type and id, so one update changes every query that uses the object. The price is the GraphQL setup and cache configuration.</li>
+  <li><strong>Hybrid:</strong> plain queries for most data, and a small normalized store for the few shared entities.</li>
+</ul>
+<p><strong>Judgement.</strong> I normalize after the first sign of inconsistency or repeated update code, not before. In interviews, I also name the cost: selectors, memoization and delete handling.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What happens to a normalized store when a request returns fewer fields? (Merge, so existing fields are kept.)</li>
+  <li>How do you test normalization? (A function test: response in, expected maps out, then a selector round trip.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 4.9 -->
+<h2 id="s4-httpcache">HTTP caching</h2>
+<p class="overview">The HTTP cache is the cheapest cache you have, because it is built into every browser and CDN and needs no application code, only the right headers. Chapter 1 lists the headers and Chapter 3 chooses a policy per kind of content. This topic goes deeper into the mechanics: the request flow for fresh and stale copies, each directive, validators, cache busting, how CDNs behave, the <code>Vary</code> header, and how to debug it all.</p>
+
+<h3 id="s4-http-flow">The request flow: fresh, stale and revalidated</h3>
+<p>
+  For a given URL a cache is in one of three situations. There is <strong>no copy</strong>, so the request goes to the network. There is a <strong>fresh</strong> copy, younger than its lifetime, which is used with no network at all. There is a <strong>stale</strong> copy, older than its lifetime, which may not be used before it is <strong>revalidated</strong>: the cache asks the server whether it is still current, using a validator it saved (an <code>ETag</code> or a <code>Last-Modified</code> date). If the answer is <code>304 Not Modified</code>, the copy is reused and its age is reset, and only headers travel. If the answer is <code>200</code>, the new body replaces the copy (<a class="figref" href="#f4-http-flow"></a>).
+</p>
+<figure class="diagram" id="f4-http-flow">
+  <pre class="mermaid">
+flowchart TB
+  R["Request for a URL"] -->|"look up the key"| Q{"Stored copy?"}
+  Q -->|"no"| N["Fetch from the network, store if allowed"]
+  Q -->|"yes"| F{"Still fresh?"}
+  F -->|"yes"| U["Use it, no network"]
+  F -->|"no"| V{"ETag or Last-Modified saved?"}
+  V -->|"no"| N
+  V -->|"yes"| C["Send a conditional request"]
+  C -->|"304 Not Modified"| U2["Reuse the copy, reset its age"]
+  C -->|"200 with a new body"| N2["Replace the copy and use it"]
+  </pre>
+  <figcaption>What a cache does with a request: use, revalidate or fetch</figcaption>
+  <p class="credit">Concept: the cache decision flow in MDN's HTTP caching guide and the HTTP cache article on web.dev. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The three paths cost differently. A fresh hit costs nothing and can even work offline. A revalidation costs one round trip, with no body. A miss costs the full download. Most caching design is moving requests from the third kind to the second and the first. <a class="figref" href="#f4-http-seq"></a> shows the same flow as messages between the browser, the cache and the server for a stale entry.
+</p>
+<figure class="diagram" id="f4-http-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant B as Browser
+  participant C as HTTP cache
+  participant S as Server
+  B->>C: GET app.json
+  C-->>B: Fresh copy, no network
+  Note over C: Time passes, the copy becomes stale
+  B->>C: GET app.json
+  C->>S: GET with If-None-Match
+  S-->>C: 304 Not Modified, no body
+  C-->>B: The stored body, age reset
+  </pre>
+  <figcaption>A fresh hit, then a stale entry revalidated with a conditional request</figcaption>
+</figure>
+
+<h3 id="s4-http-directives">Cache-Control directives in depth</h3>
+<p>
+  <code>Cache-Control</code> in a <em>response</em> tells caches what they may do. Chapter 1 lists every directive with its direction (<a class="secref" href="#sec-both-headers"></a>), and Chapter 3 gives a policy for each kind of content (<a class="secref" href="#s3-http-cdn"></a>). <a class="figref" href="#f4-directives"></a> looks at the directives that cause the most confusion, with the question each one answers.
+</p>
+<figure class="diagram" id="f4-directives">
+  <table class="stack">
+    <thead><tr><th>Directive</th><th>Meaning</th><th>Common confusion</th></tr></thead>
+    <tbody>
+      <tr><td><code>max-age=N</code></td><td>Fresh for N seconds from the response time. All caches may use it</td><td>It counts from when the server generated the response, so <code>Age</code> already spent at a CDN reduces it</td></tr>
+      <tr><td><code>s-maxage=N</code></td><td>Like <code>max-age</code> but only for shared caches (CDNs, proxies), and it overrides <code>max-age</code> there</td><td>Browsers ignore it, so browser and CDN lifetimes can differ</td></tr>
+      <tr><td><code>no-cache</code></td><td>Storing is allowed, but the copy must be revalidated before every use</td><td>It does not mean "do not cache". It means "always ask first"</td></tr>
+      <tr><td><code>no-store</code></td><td>Do not keep a copy anywhere</td><td>The one that really means "never cache". Use for private, sensitive responses</td></tr>
+      <tr><td><code>public</code></td><td>A shared cache may store it, even if the request had authorization</td><td>Not needed for ordinary responses. It is a permission, not an instruction to cache</td></tr>
+      <tr><td><code>private</code></td><td>Only the user's own browser may store it, not a CDN</td><td>Personalised responses at a CDN without it can leak between users</td></tr>
+      <tr><td><code>immutable</code></td><td>It will not change while fresh, so skip revalidation even on reload</td><td>Only for URLs that change when the content changes (hashed files)</td></tr>
+      <tr><td><code>must-revalidate</code></td><td>Once stale, it must be revalidated, never served stale, even if the origin is down</td><td>Without it a cache may serve a stale copy in some failures</td></tr>
+      <tr><td><code>stale-while-revalidate=N</code></td><td>For N seconds after it goes stale, serve the stale copy and refresh in the background</td><td>Helps the next request, so one user can still see old data</td></tr>
+      <tr><td><code>stale-if-error=N</code></td><td>If the origin fails, serve a stale copy for up to N seconds</td><td>Good for resilience, and it can hide an outage</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Cache-Control directives that cause the most confusion, and the usual misreading of each</figcaption>
+</figure>
+<p>
+  Two combinations to remember. <code>Cache-Control: no-cache</code> plus an <code>ETag</code> is the standard for HTML: the browser keeps a copy, asks the server each time, and usually gets a small <code>304</code>. <code>Cache-Control: public, max-age=31536000, immutable</code> is the standard for hashed assets: kept for a year with no questions. A response with <em>no</em> <code>Cache-Control</code> is not uncacheable: with a <code>Last-Modified</code> date, caches may apply a <strong>heuristic</strong> and reuse it for a fraction of its age (the next subtopic), which surprises people.
+</p>
+
+<h3 id="s4-http-validators">ETag, Last-Modified and conditional requests</h3>
+<p>
+  A <strong>validator</strong> lets a cache check a stale copy cheaply. The server sends one with the first response. An <strong><code>ETag</code></strong> is an opaque tag for a version of the content, often a hash. A <strong><code>Last-Modified</code></strong> is a date. The cache stores it and, when the copy is stale, sends it back: <code>If-None-Match: "tag"</code> or <code>If-Modified-Since: date</code>. If the content is unchanged the server answers <code>304</code> with no body, otherwise <code>200</code> with the new body. The script serves 50,000 bytes and shows all three: the full body once, then <code>304</code> with 0 bytes for both validators, then <code>200</code> again when the client sends a tag that does not match.
+</p>
+<pre><code class="language-javascript" data-src="04-database-caching/etag-validation.js"></code></pre>
+<p>
+  Details. <strong>The ETag takes priority</strong> when both validators are sent, because a date has only one-second precision. An ETag can be <strong>strong</strong> (<code>"abc"</code>, byte-for-byte identical) or <strong>weak</strong> (<code>W/"abc"</code>, equivalent, used for example when compression changes the bytes). With several servers behind a load balancer, make sure they produce the <em>same</em> ETag for the same content, or validation fails after every request that lands on a different machine. <strong>Heuristic freshness</strong>: when a response has <code>Last-Modified</code> but no explicit lifetime, a cache may treat it as fresh for a fraction of its age, commonly about 10%. A file changed three days ago may be reused for about 7 hours without asking, which is why you should always set <code>Cache-Control</code> explicitly.
+</p>
+
+<h3 id="s4-http-busting">Cache busting with hashed file names</h3>
+<p>
+  The way to make a long cache lifetime safe is to make the URL change when the content changes. A build tool computes a hash of each file and puts it in the name (<code>app.4f1c9a.js</code>). HTML, which is never cached for long, points to the current names. A new release produces new names, so browsers and CDNs fetch them as misses, and the old files simply stop being requested (<a class="figref" href="#f4-busting"></a>). No purge is needed, and the same file is never fetched twice.
+</p>
+<figure class="diagram" id="f4-busting">
+  <pre class="mermaid">
+flowchart TB
+  B["Build the release"] -->|"hash each file"| H["app.4f1c9a.js, app.7be201.css"]
+  H -->|"written into"| D["index.html, short or revalidated cache"]
+  H -->|"served with"| A["Cache-Control: max-age 1 year, immutable"]
+  D -->|"next release changes the hash"| N["New names are new cache misses"]
+  </pre>
+  <figcaption>Cache busting: long-lived files with content hashes, and a short-lived page that points to them</figcaption>
+</figure>
+<figure class="diagram" id="f4-busting-table">
+  <table class="stack">
+    <thead><tr><th>Technique</th><th>Example</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>Content hash in the file name</td><td><code>app.4f1c9a.js</code></td><td>Best. Unique per content, so an unchanged file keeps its cache across releases</td></tr>
+      <tr><td>Version in the path</td><td><code>/v42/app.js</code></td><td>Works, but every file changes on every release, so unchanged files are re-downloaded</td></tr>
+      <tr><td>Query string</td><td><code>app.js?v=42</code></td><td>Works in browsers, but some proxies and CDNs ignore the query for caching. Avoid for important files</td></tr>
+      <tr><td>Short lifetime and revalidation</td><td><code>no-cache</code> with an ETag</td><td>Good for documents. Too slow for many small assets</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Ways to deal with changed files, and which is best</figcaption>
+</figure>
+<p>
+  Two failure modes. If the <strong>HTML is cached for too long</strong>, users keep a page that points to old names, which may no longer exist on the server after the deploy (a blank page and 404 errors). Keep HTML at <code>no-cache</code> or a short CDN lifetime, and keep old assets on the server for a while after a release. And the opposite: if a hashed file has a <strong>short lifetime</strong>, you pay for revalidation on a file that can never change.
+</p>
+
+<h3 id="s4-http-cdn">CDN caching behaviour</h3>
+<p>
+  A CDN edge is a <strong>shared cache</strong>: one stored copy answers many users. It follows the same rules as a browser cache, with differences that matter (<a class="figref" href="#f4-cdn-seq"></a>). It prefers <code>s-maxage</code> over <code>max-age</code>. It never stores <code>private</code> or <code>no-store</code> responses. It builds its <strong>cache key</strong> from the URL, and from the request headers named in <code>Vary</code>, and many CDNs let you add or remove parts of the key (such as which query parameters count). It can be <strong>purged</strong> by URL, by tag or entirely, which no browser cache allows. And it can serve <strong>stale</strong> while it revalidates, or when the origin is down.
+</p>
+<figure class="diagram" id="f4-cdn-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant U as User
+  participant E as CDN edge
+  participant O as Origin
+  U->>E: GET /api/products
+  E->>O: Miss, fetch it
+  O-->>E: 200 with s-maxage 60
+  E-->>U: 200, stored at the edge
+  U->>E: GET /api/products
+  E-->>U: Hit, no origin request
+  Note over E: After 60 s the copy is stale
+  U->>E: GET /api/products
+  E->>O: Revalidate with the ETag
+  O-->>E: 304 Not Modified
+  E-->>U: 200 from the refreshed copy
+  </pre>
+  <figcaption>A CDN edge: miss, hit, and revalidation after the shared lifetime ends</figcaption>
+</figure>
+<p>
+  The Node script is a 60-line shared cache with an origin behind it. It obeys the same rules and tags every answer with the way it was served. <a class="figref" href="#f4-cdn-results"></a> shows the run. The hashed file was fetched once and then served from the cache. The private response was never stored, and both requests reached the origin. The product list, with <code>s-maxage=1</code> and <code>stale-while-revalidate=5</code>, was served fresh, then (after a pause, when the origin data had changed) served <em>stale</em> while the cache refreshed behind it, then served fresh with the new data. The language-dependent response was stored once per language.
+</p>
+<figure class="diagram" id="f4-cdn-results">
+  <table class="stack">
+    <thead><tr><th>Request</th><th>Result</th><th>Origin requests so far</th></tr></thead>
+    <tbody>
+      <tr><td>Hashed file, first time</td><td>MISS</td><td>1</td></tr>
+      <tr><td>Hashed file again</td><td>HIT</td><td>1</td></tr>
+      <tr><td>Private data, twice</td><td>BYPASS both times</td><td>2, then 3</td></tr>
+      <tr><td>Products, first time, then again</td><td>MISS, then HIT</td><td>4</td></tr>
+      <tr><td>Products after <code>s-maxage</code> ended, data changed</td><td>STALE (old data, refresh started)</td><td>4</td></tr>
+      <tr><td>Products again</td><td>HIT with the new data</td><td>5</td></tr>
+      <tr><td>Greeting in English, in Tamil, in English</td><td>MISS, MISS, HIT (<code>Vary: Accept-Language</code>)</td><td>6, 7, 7</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The shared-cache demo: how each request was served and how many reached the origin</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="04-database-caching/mini-cdn.js"></code></pre>
+<p>
+  Real CDN behaviour has more layers: an <strong>origin shield</strong> (a middle cache so that edges do not all hit the origin), <strong>request collapsing</strong> (many simultaneous misses become one origin request), and different treatment of cookies, query strings and compression. Read your provider's rules (VERIFY): for example, some CDNs do not cache a response that sets a cookie unless told to.
+</p>
+
+<h3 id="s4-http-vary">The Vary header and the cache key</h3>
+<p>
+  A cache normally identifies an entry by the URL. If the server sends different content for the same URL depending on a request header, the cache must know, or it would send a French page to an English user. <strong><code>Vary: Accept-Language</code></strong> tells caches to store a separate copy for each distinct value of that request header and to match on it. The last lines of the table above show it: the English and Tamil answers of one URL were stored separately and the second English request hit the first copy.
+</p>
+<figure class="diagram" id="f4-vary">
+  <table class="stack">
+    <thead><tr><th>Header in <code>Vary</code></th><th>Effect on the cache</th><th>Advice</th></tr></thead>
+    <tbody>
+      <tr><td><code>Accept-Encoding</code></td><td>Separate copies for gzip, Brotli and identity</td><td>Normal. CDNs normalise the values so there are only a few copies</td></tr>
+      <tr><td><code>Accept-Language</code></td><td>One copy per language string</td><td>Risky: many distinct strings fragment the cache. Prefer a language in the URL (<code>/en/</code>)</td></tr>
+      <tr><td><code>Accept</code></td><td>One copy per accepted type</td><td>For content negotiation such as images. Normalise or avoid</td></tr>
+      <tr><td><code>Cookie</code></td><td>One copy per cookie value, so almost no sharing</td><td>Usually a sign that a personalised response should be <code>private</code></td></tr>
+      <tr><td><code>User-Agent</code></td><td>One copy per browser string</td><td>Avoid: hundreds of values. Use responsive design or a device hint</td></tr>
+      <tr><td><code>Origin</code></td><td>One copy per requesting origin (CORS)</td><td>Needed when the allowed origin is echoed back (Chapter 1, <a class="secref" href="#sec-cors"></a>)</td></tr>
+      <tr><td><code>*</code></td><td>Never reusable</td><td>Effectively disables caching</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Common Vary values, their effect on the cache and advice</figcaption>
+</figure>
+<p>
+  The trade-off is always <strong>hit ratio against correctness</strong>. Every header you vary on multiplies the copies, and a header with many values (<code>User-Agent</code>, <code>Cookie</code>) can reduce the hit ratio to nearly zero. If you serve different content to different users, either put the difference in the URL, or mark the response <code>private</code>, or keep the page the same and fetch the personal part separately.
+</p>
+
+<h3 id="s4-http-reload">Reloads, the back button and how to debug the HTTP cache</h3>
+<p>
+  Users do not always get the cache you designed, because the browser changes the rules depending on how the page was reached (<a class="figref" href="#f4-reload"></a>). A normal navigation uses fresh copies. A <strong>reload</strong> revalidates the main document. A <strong>hard reload</strong> (and the DevTools "Disable cache" option) skips the cache. Back and forward use stored copies even when stale, and may restore the whole page from the <strong>back-forward cache</strong> in memory. The exact behaviour differs between browsers and changes between versions (VERIFY).
+</p>
+<figure class="diagram" id="f4-reload">
+  <table class="stack">
+    <thead><tr><th>How the page was reached</th><th>Cache behaviour</th></tr></thead>
+    <tbody>
+      <tr><td>Click a link, type a URL</td><td>Fresh copies are used with no request. Stale ones are revalidated</td></tr>
+      <tr><td>Reload (F5)</td><td>The document is revalidated. Subresources are usually checked only if stale in current Chrome</td></tr>
+      <tr><td>Hard reload (Ctrl+Shift+R)</td><td>Everything is fetched again, ignoring the cache</td></tr>
+      <tr><td>Back and forward</td><td>Stored copies are used even if stale. The page may be restored from the back-forward cache</td></tr>
+      <tr><td>DevTools open with "Disable cache"</td><td>The cache is bypassed, so your test may not match what users see</td></tr>
+      <tr><td><code>fetch(url, { cache: 'no-store' })</code></td><td>Bypasses the HTTP cache for that request. Other modes include <code>reload</code>, <code>no-cache</code> and <code>force-cache</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>How the way a page is reached changes what the HTTP cache does</figcaption>
+</figure>
+<p>
+  To debug, work from the evidence. In the DevTools Network panel, the <em>Size</em> column shows "(memory cache)" or "(disk cache)" for a hit, and a small size with status <code>304</code> for a revalidation. The response headers show <code>Age</code> (seconds in a shared cache), <code>Cache-Control</code> and <code>ETag</code>. CDNs add their own headers, such as <code>X-Cache</code>, <code>CF-Cache-Status</code> or <code>X-Served-By</code>, which say hit, miss or stale. Test with a fresh profile or a private window and with caching enabled, request the URL twice, and compare. For "the user still sees the old version after a deploy", check in this order: the HTML's headers, the file names (were they hashed?), the CDN's copy (purge it), and a service worker serving an old shell (<a class="secref" href="#s4-sw-pitfalls"></a>).
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What is the difference between no-cache, no-store, max-age and s-maxage?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> <code>max-age</code> and <code>s-maxage</code> say how long a copy is fresh. <code>no-cache</code> says "store it, but ask before each use". <code>no-store</code> says "do not keep it at all".</p>
+<ul>
+  <li><strong><code>max-age=N</code>:</strong> fresh for N seconds in any cache. Within that time there is no request.</li>
+  <li><strong><code>s-maxage=N</code>:</strong> the same, but only for shared caches such as CDNs, and it wins over <code>max-age</code> there. Browsers ignore it, so I can give the CDN 10 minutes and the browser 0.</li>
+  <li><strong><code>no-cache</code>:</strong> the copy may be stored, but must be revalidated every time. With an ETag the answer is usually a small <code>304</code>. It is the standard for HTML.</li>
+  <li><strong><code>no-store</code>:</strong> nothing is written to any cache. For sensitive responses such as account pages.</li>
+</ul>
+<p><strong>Related.</strong> <code>private</code> keeps a response out of shared caches. <code>immutable</code> removes revalidation for hashed files. <code>stale-while-revalidate</code> serves an old copy while it refreshes.</p>
+<p><strong>Misconception.</strong> People think <code>no-cache</code> means no caching. It does not, and that mistake leaks sensitive pages that should have used <code>no-store</code>.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if there is no Cache-Control at all? (Caches may use a heuristic from <code>Last-Modified</code>, about 10% of its age, so always set it.)</li>
+  <li>What does <code>must-revalidate</code> add? (A stale copy may never be used without revalidating, even if the origin is down.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Explain ETag and conditional requests, and how they differ from Last-Modified.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Both are validators that let a cache check whether a stale copy is still current without downloading it again. An ETag identifies a version of the content, and Last-Modified is a date.</p>
+<ul>
+  <li><strong>Flow:</strong> the first response carries <code>ETag: "abc"</code>. When the copy is stale the browser sends <code>If-None-Match: "abc"</code>. If unchanged, the server returns <code>304 Not Modified</code> with no body and the browser reuses its copy. If changed, it returns <code>200</code> with the new body and tag.</li>
+  <li><strong>Last-Modified:</strong> the same with <code>If-Modified-Since</code>. It has one-second precision and cannot detect a change that restores an old date.</li>
+  <li><strong>Priority:</strong> when both are sent, the ETag wins.</li>
+  <li><strong>Strong and weak:</strong> a weak ETag (<code>W/"abc"</code>) means equivalent and not byte identical.</li>
+</ul>
+<p><strong>Gotchas.</strong> Servers behind a load balancer must produce the same ETag for the same content, or every request misses. A validator saves bandwidth but not the round trip. In my demo a 50,000-byte file was sent once, then each conditional request returned a <code>304</code> with 0 bytes, and a wrong tag returned the full file again.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>When is validation worse than a long max-age? (For hashed files, where the check is a wasted round trip.)</li>
+  <li>How would you compute an ETag? (A hash of the content or a version number, cheap enough to compute per request or stored.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you cache an API through a CDN safely?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Only cache responses that are the same for everyone, tell the CDN how long with <code>s-maxage</code>, design the cache key carefully, keep personal data out with <code>private</code>, and have a purge or short lifetime for changes.</p>
+<ul>
+  <li><strong>Shareable reads:</strong> product lists, public profiles, configuration. <code>Cache-Control: public, s-maxage=60, stale-while-revalidate=300</code>.</li>
+  <li><strong>Personal data:</strong> <code>private, no-store</code> or no cache. A shared copy of a user's page can be served to another user.</li>
+  <li><strong>Cache key:</strong> the URL plus only the query parameters that change the answer. Strip tracking parameters. Use <code>Vary</code> sparingly: language in the URL is better than varying on <code>Accept-Language</code>.</li>
+  <li><strong>Invalidation:</strong> short lifetimes with validators, or purge by URL or tag when content changes.</li>
+  <li><strong>Resilience:</strong> <code>stale-if-error</code>, so a failing origin does not mean a failing site.</li>
+  <li><strong>Protect the origin:</strong> request collapsing and a shield avoid a stampede on a miss.</li>
+</ul>
+<p><strong>Evidence.</strong> In my demo shared cache, the private endpoint was bypassed every time, the public list was served stale while it refreshed, and one URL was stored once per language through <code>Vary</code>.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you cache a response that depends on login state? (Cache the shell, fetch the personal part separately, or use edge logic and a cache key that includes a safe segment.)</li>
+  <li>How do you test it? (Request twice and check the CDN's hit header and the <code>Age</code>.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. Users still see the old version of the site after a deploy. How do you debug it?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Find which layer holds the old copy, working from the page outward: the HTML, the file names, the browser, the CDN, and any service worker.</p>
+<ol>
+  <li><strong>The HTML:</strong> check its headers. It should be <code>no-cache</code> with an ETag, or have a short lifetime. A long lifetime on HTML is the most common cause.</li>
+  <li><strong>Asset names:</strong> do the JavaScript and CSS files have content hashes? If a file name is unchanged, caches keep the old file.</li>
+  <li><strong>Browser:</strong> test in a fresh profile with caching enabled. Look at the Size column for "(disk cache)" and at <code>Age</code>.</li>
+  <li><strong>CDN:</strong> look at the CDN's hit header and age. Purge the HTML URL, or the whole tag.</li>
+  <li><strong>Service worker:</strong> a worker may serve an old shell from its cache. Check Application, Service Workers in DevTools, and the version of the worker. Make sure the worker script itself is not cached for long.</li>
+  <li><strong>Server cluster:</strong> not every server has the new build yet, or ETags differ.</li>
+</ol>
+<p><strong>Prevention.</strong> Hashed assets with <code>immutable</code>, HTML at <code>no-cache</code>, keep old assets on the server for a few releases, versioned service-worker caches with cleanup, and a release check that requests the live site.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What happens to users who have the old HTML open when assets are deleted? (They get 404 errors, so keep old assets for a while and add an error handler that reloads.)</li>
+  <li>How do you tell users a new version exists? (Poll a version file or listen for the service worker update, then offer a refresh.)</li>
+</ul>
+</div>
+</div>
