@@ -56,7 +56,7 @@ Case-study chapters additionally follow **RADIO**: Requirements, Architecture, D
 - A figure and its caption never split across pages (enforced by CSS, verified by the build).
 
 ## Reference tables (for example the HTTP headers reference)
-- Every row of a `table.ref` or `table.annot` table has `data-dir="REQUEST|RESPONSE|BOTH"` and a `<td class="dir">` with the same word in bold capitals. The build fails otherwise.
+- Every row of a `table.ref` table, and of any `table.annot` table that labels at least one row, has `data-dir="REQUEST|RESPONSE|BOTH"` and a `<td class="dir">` with the same word in bold capitals. The build fails otherwise.
 - In `table.ref`, a row with `data-header="Name"` is added to the quick-lookup index. Put `<!--HEADER-INDEX-->` where the index belongs. The build sorts it A to Z and fills in printed page numbers (chapter page numbers in the chapter PDF, book page numbers in the book PDF).
 - Reference tables may break between rows, with a repeated header row. A single row or a `tbody.grp` group never splits (the build checks this). All other tables never split.
 - Value tables (`table.values`) put the direction in the caption, for example "(RESPONSE headers)".
@@ -82,9 +82,10 @@ A4 portrait, body 11pt, code 9pt, generous line spacing, wider left margin, head
 ## Definition of done for a chapter
 Do all of these before reporting a chapter finished.
 1. `python3 tools/audit-chapter.py src/chapters/NN-slug.html` prints `OK` (every subtopic has a figure, no typed section numbers, answers within 200 to 340 words, code files match).
-2. `npm run build` finishes with "Checks passed" and no WARNING lines. Fix every small-diagram warning by shortening labels or changing direction.
-3. Every runnable example was executed, and the ones that could not be (they need `npm install`, or run in a browser) are named in `SOURCES.md` and in the Editorial notes box.
-4. `SOURCES.md` lists each fact that came from a search, and each unchecked fact is marked VERIFY in the text.
-5. `src/chapters.json` shows the chapter as `done`.
-6. If real Mermaid and highlight.js could not be installed, say so plainly: the PDFs are previews, and diagram syntax and size are unverified.
-7. Never regenerate a chapter section from a script and paste it over the file. The chapter HTML is the only source of truth.
+2. `python3 tools/check-overlap.py` against earlier chapters shows no long shared run (shared template wording is fine). Do not repeat another chapter's tables or explanations: link to them with `secref`, `numref` or `figref`.
+3. `npm run build` finishes with "Checks passed" and no WARNING lines. Fix every small-diagram warning by shortening labels or changing direction.
+4. Every runnable example was executed, and the ones that could not be (they need `npm install`, or run in a browser) are named in `SOURCES.md` and in the Editorial notes box.
+5. `SOURCES.md` lists each fact that came from a search, and each unchecked fact is marked VERIFY in the text.
+6. `src/chapters.json` shows the chapter as `done`.
+7. If real Mermaid and highlight.js could not be installed, say so plainly: the PDFs are previews, and diagram syntax and size are unverified.
+8. After a build, `tools/verify-toc.py` must report 0 mismatches. Never regenerate a chapter section from a script and paste it over the file. The chapter HTML is the only source of truth.

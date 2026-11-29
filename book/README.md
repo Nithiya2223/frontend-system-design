@@ -73,6 +73,9 @@ The TOC lists chapters only, not sub-headings.
 ```bash
 python3 tools/audit-chapter.py src/chapters/01-networking.html   # structure, answer length, typed numbers, code files
 python3 tools/estimate-diagram-size.py src/chapters/01-networking.html   # rough print size of diagram text
+python3 tools/check-overlap.py src/chapters/01-networking.html src/chapters/02-security.html   # prose repeated from another chapter
+KEEP_BUILD=1 bash tools/offline-preview/run.sh   # then:
+python3 tools/verify-toc.py output/PREVIEW-Frontend-System-Design-Book-NO-DIAGRAMS.pdf   # contents and list of figures vs the real PDF pages
 ```
 
 The build itself also warns (it does not fail) when a diagram prints below 8 pt or an interview answer is outside 200 to 340 words.

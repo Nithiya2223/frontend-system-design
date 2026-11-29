@@ -40,7 +40,7 @@ for f in Chapter-*.pdf Frontend-System-Design-Book.pdf; do
     *) mv -f "$f" "PREVIEW-${f%.pdf}-NO-DIAGRAMS.pdf" ;;
   esac
 done
-rm -rf "$BOOK/.build"
+[ -n "${KEEP_BUILD:-}" ] || rm -rf "$BOOK/.build"   # KEEP_BUILD=1 keeps .build/ for tools/verify-toc.py
 echo
 echo "Preview files (diagrams NOT rendered):"
 ls -1 "$BOOK/output" | grep PREVIEW || true

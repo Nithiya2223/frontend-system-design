@@ -414,6 +414,9 @@ function decorateInPage({ chapterNo, external }) {
   const rowText = (tr) => tr.textContent.replace(/\s+/g, ' ').trim().slice(0, 50);
   for (const table of Array.from(root.querySelectorAll('table.ref, table.annot'))) {
     const isRef = table.classList.contains('ref');
+    // "annot" is also just a style name. A non-reference table must carry direction labels only if it opts in
+    // by labelling at least one row; reference tables (class "ref") are always checked.
+    if (!isRef && !table.querySelector('tbody tr[data-dir]')) continue;
     for (const tr of Array.from(table.querySelectorAll('tbody tr'))) {
       const dir = tr.dataset.dir;
       if (!DIRS.includes(dir)) throw new Error(`row without a direction (REQUEST, RESPONSE or BOTH): "${rowText(tr)}"`);

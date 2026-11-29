@@ -319,12 +319,12 @@ const wss = new WebSocketServer({
 </p>
 <figure class="diagram" id="f2-xss-impact">
   <pre class="mermaid">
-flowchart TB
-  X["Injected script on your origin"] -->|"reads"| A["Page data, tokens in storage, non-HttpOnly cookies"]
-  X -->|"acts"| B["Calls your API as the user, past CSRF tokens"]
-  X -->|"records"| C["Keystrokes in login and card forms"]
-  X -->|"changes"| D["Fake login form, redirects, ads"]
-  X -->|"persists"| E["Service worker or stored payload"]
+flowchart LR
+  X["Injected script on your origin"] -->|"reads"| A["Page data, tokens"]
+  X -->|"acts"| B["Calls your API as the user"]
+  X -->|"records"| C["Keystrokes in forms"]
+  X -->|"changes"| D["Fake login, redirects"]
+  X -->|"persists"| E["Service worker"]
   </pre>
   <figcaption>What an attacker can do with script execution</figcaption>
 </figure>
@@ -421,13 +421,12 @@ sequenceDiagram
 <figure class="diagram" id="f2-framework-escape">
   <pre class="mermaid">
 flowchart TB
-  A["Value from outside"] -->|"where does it go?"| B{"Placed in the template"}
-  B -->|"as text or attribute"| C["Escaped by the framework"]
-  B -->|"as a URL such as href"| D["Check the scheme yourself in React"]
-  B -->|"into innerHTML binding"| E["Angular sanitizes, React does not render HTML"]
-  A -->|"escape hatch"| F["dangerouslySetInnerHTML or bypassSecurityTrust"]
-  A -->|"outside the framework"| G["ref.innerHTML, third-party widget, SSR JSON in a script tag"]
-  F -->|"no protection"| H["XSS is possible"]
+  A["Value from outside"] -->|"where does it go?"| B{"Into the template"}
+  B -->|"text or attribute"| C["Escaped by the framework"]
+  B -->|"URL such as href"| D["Check the scheme yourself"]
+  A -->|"opt-out"| F["dangerouslySetInnerHTML"]
+  A -->|"outside the framework"| G["ref.innerHTML, widgets"]
+  F -->|"no protection"| H["XSS possible"]
   G -->|"no protection"| H
   </pre>
   <figcaption>Where framework escaping applies and where it stops</figcaption>
@@ -667,12 +666,12 @@ sequenceDiagram
 <figure class="diagram" id="f2-csrf-exposure">
   <pre class="mermaid">
 flowchart TB
-  A["Request changes state"] -->|"how is the user identified?"| B{"Browser adds it by itself?"}
-  B -->|"yes: cookie, Basic auth"| C{"SameSite blocks the cross-site send?"}
-  B -->|"no: Authorization header from JS"| D["Not vulnerable to CSRF"]
-  C -->|"no: None, or old browser"| E["Vulnerable: add token and Origin check"]
-  C -->|"yes: Lax or Strict"| F["Mostly protected: still add a token for sensitive actions"]
-  D -->|"but remember"| G["Token in storage is exposed to XSS"]
+  A["Request changes state"] -->|"how is the user known?"| B{"Browser adds the credential?"}
+  B -->|"yes: cookie, Basic"| C{"SameSite blocks the send?"}
+  B -->|"no: header from JS"| D["Not open to CSRF"]
+  C -->|"no"| E["Open: add token, Origin check"]
+  C -->|"yes"| F["Mostly safe: token for big actions"]
+  D -->|"but"| G["Stored token faces XSS"]
   </pre>
   <figcaption>Whether an endpoint is exposed to CSRF</figcaption>
 </figure>
@@ -880,10 +879,10 @@ sequenceDiagram
 <figure class="diagram" id="f2-frame-decision">
   <pre class="mermaid">
 flowchart TB
-  A["Should another site embed this page?"] -->|"decide"| B{"Who may frame it?"}
-  B -->|"nobody"| C["frame-ancestors 'none' and X-Frame-Options DENY"]
-  B -->|"only our own pages"| D["frame-ancestors 'self' and SAMEORIGIN"]
-  B -->|"named partners"| E["frame-ancestors with an exact list"]
+  A["May another site embed this page?"] -->|"decide"| B{"Who may frame it?"}
+  B -->|"nobody"| C["frame-ancestors none, DENY"]
+  B -->|"our own pages"| D["frame-ancestors self, SAMEORIGIN"]
+  B -->|"named partners"| E["frame-ancestors with a list"]
   C -->|"then add"| F["SameSite=Lax cookies"]
   D -->|"then add"| F
   E -->|"then add"| F
@@ -1305,16 +1304,16 @@ sequenceDiagram
 </p>
 <figure class="diagram" id="f2-leaks">
   <pre class="mermaid">
-flowchart TB
-  V["Sensitive value"] -->|"typed into a form"| F["Autocomplete and password managers"]
-  V -->|"in a response"| C["HTTP cache and back button"]
-  V -->|"in a URL"| U["History, logs, Referer header"]
-  V -->|"in an error or log"| L["Console, error tracker, session replay"]
-  V -->|"copied"| K["Clipboard history"]
-  F -->|"control"| F2["autocomplete attribute, sensible types"]
-  C -->|"control"| C2["Cache-Control no-store"]
-  U -->|"control"| U2["Never put secrets in URLs"]
-  L -->|"control"| L2["Redact before logging, mask in replay"]
+flowchart LR
+  V["Sensitive value"] -->|"typed"| F["Autocomplete"]
+  V -->|"returned"| C["HTTP cache, back button"]
+  V -->|"in a URL"| U["History, logs, Referer"]
+  V -->|"logged"| L["Console, error tracker"]
+  V -->|"copied"| K["Clipboard"]
+  F -->|"fix"| F2["autocomplete tokens"]
+  C -->|"fix"| C2["Cache-Control: no-store"]
+  U -->|"fix"| U2["No secrets in URLs"]
+  L -->|"fix"| L2["Redact before logging"]
   </pre>
   <figcaption>Where a sensitive value leaks, and the control for each place</figcaption>
 </figure>
@@ -1372,13 +1371,13 @@ sequenceDiagram
 <figure class="diagram" id="f2-token-storage">
   <pre class="mermaid">
 flowchart TB
-  A["Browser app needs to call an API"] -->|"can you run a backend?"| B{"Own backend or BFF?"}
-  B -->|"yes"| C["BFF holds tokens, browser has an HttpOnly session cookie"]
-  B -->|"no: pure SPA with an identity provider"| D["Access token in memory, short expiry"]
-  D -->|"keep the user signed in"| E["Refresh by silent flow or rotated refresh token"]
-  C -->|"then add"| F["SameSite, CSRF token, CSP"]
-  D -->|"then add"| G["Strict CSP and Trusted Types to limit XSS"]
-  B -->|"never"| H["localStorage for long-lived tokens"]
+  A["Browser app calls an API"] -->|"backend available?"| B{"Own backend or BFF?"}
+  B -->|"yes"| C["BFF keeps tokens, cookie only"]
+  B -->|"no"| D["Short token in memory"]
+  D -->|"stay signed in"| E["Silent or rotated refresh"]
+  C -->|"add"| F["SameSite, CSRF token"]
+  D -->|"add"| G["Strict CSP, Trusted Types"]
+  B -->|"never"| H["Long-lived localStorage token"]
   </pre>
   <figcaption>Choosing where a browser app keeps its tokens</figcaption>
 </figure>
@@ -2046,7 +2045,7 @@ flowchart TB
   <li><strong>What it allows:</strong> <em>sending</em> requests, and <em>embedding</em> cross-origin images, scripts, styles and frames. Embedding lets you load them, not read them.</li>
 </ul>
 <p><strong>Why it matters.</strong> Without it, any tab you open could read your email in another tab. It is the reason a hostile page cannot simply fetch your bank's pages with your cookies and read the result.</p>
-<p><strong>Where people go wrong.</strong> The policy governs <em>reading</em>, not <em>sending</em>. A cross-site form post still reaches the server, which is why CSRF exists. A script tag from a CDN runs with <em>your</em> origin's power, which is why third-party scripts are dangerous. CORS is how a server opts out of the restriction for chosen origins, and "same site" is a looser idea that SameSite cookies use.</p>
+<p><strong>Where people go wrong.</strong> The policy governs <em>reading</em>, not <em>sending</em>. A cross-site form post still reaches the server, which is why CSRF exists. A script tag from a CDN runs with <em>your</em> origin's power, which is why third-party scripts are dangerous. CORS is how a server opts out of the restriction for chosen origins, and "same site" is a looser idea that SameSite cookies use. In an interview, finish with the practical rule: never rely on the browser's own checks as your security boundary, because the policy protects users from other websites and does nothing against someone who talks to your server directly.</p>
 </div>
 </div>
 
@@ -2137,7 +2136,7 @@ flowchart TB
   <li><strong>Sanitization:</strong> <code>&lt;b onclick="x()"&gt;hi&lt;/b&gt;&lt;script&gt;&lt;/script&gt;</code> becomes <code>&lt;b&gt;hi&lt;/b&gt;</code>. The bold survives, the handler and script are gone. It needs an allowlist of tags and attributes, and a well-maintained library such as DOMPurify (VERIFY the current API).</li>
 </ul>
 <p><strong>When to use which.</strong> If the user's text should look like text, encode, which is also what frameworks do by default. If users genuinely submit formatting (an editor, an email body), sanitize with a small allowlist at the moment you write to the DOM. Never write your own sanitizer with regular expressions.</p>
-<p><strong>Pitfalls.</strong> Sanitizing once on input and trusting it everywhere is wrong, because the right output form depends on the destination. Sanitizers have had bypasses, so keep them updated and keep CSP and Trusted Types behind them. Neither one replaces validation: validate the shape, encode the output.</p>
+<p><strong>Pitfalls.</strong> Sanitizing once on input and trusting it everywhere is wrong, because the right output form depends on the destination. Sanitizers have had bypasses, so keep them updated and keep CSP and Trusted Types behind them. Neither one replaces validation: validate the shape, encode the output. A short rule of thumb for the interviewer: encode by default, sanitize only when HTML is a real requirement, and validate the shape of the data in both cases.</p>
 </div>
 </div>
 
@@ -2175,15 +2174,14 @@ flowchart TB
 <div class="qa">
 <h3 class="q">Q10. SameSite Strict vs Lax vs None: what is the difference?</h3>
 <div class="answer">
-<p><strong>Short answer.</strong> <code>SameSite</code> decides whether a cookie is sent when the request comes from another site. <code>Strict</code> never sends it, <code>Lax</code> sends it only on top-level navigations with safe methods, and <code>None</code> always sends it and requires <code>Secure</code>.</p>
+<p><strong>Short answer.</strong> It is a cookie attribute that answers one security question: should the browser attach this cookie when the request was started by a different site? The three values give three answers, from "never" to "always".</p>
 <ul>
-  <li><strong>Site, not origin:</strong> "same site" is the registrable domain, so <code>app.example.com</code> and <code>api.example.com</code> are the same site.</li>
-  <li><strong>Strict:</strong> the safest. The cost is that a visitor arriving from a link on another site looks signed out on that first page. Use it for high-risk cookies.</li>
-  <li><strong>Lax:</strong> the usual choice. It blocks the cookie on cross-site <code>fetch</code>, images, iframes and form POSTs, which prevents most CSRF, and it still works for link clicks.</li>
-  <li><strong>None; Secure:</strong> for cross-site embeds such as widgets and payment frames. Third-party cookies are being restricted by browsers, so consider <code>Partitioned</code> cookies (VERIFY support).</li>
+  <li><strong>Strict means never.</strong> A link on another site that opens your page arrives without the cookie, so the visitor sees the signed-out version first and has to reload. That is a fair price for an admin console or a banking session, and a poor one for a shop whose links are shared in chat.</li>
+  <li><strong>Lax means only for ordinary navigation.</strong> The cookie travels when someone clicks a link or types a URL (a top-level GET), and stays home for form posts, <code>fetch</code> calls, images and iframes started elsewhere. That closes the classic forged-form attack without surprising users.</li>
+  <li><strong>None means always,</strong> and the browser only honours it together with <code>Secure</code>. You pick it when your cookie must work inside someone else's page, such as a payment frame or an embedded chat widget, and you accept the CSRF exposure it brings back.</li>
 </ul>
-<p><strong>A matrix helps.</strong> For each kind of cross-site request (link click, form POST, fetch, image, iframe), say whether each setting sends the cookie. The table earlier in this chapter does this.</p>
-<p><strong>Caveats.</strong> Chromium treats a missing attribute as Lax (VERIFY for other browsers), so set it explicitly. SameSite is a first layer: it does not protect against a hostile page on a sibling subdomain, and it is not a replacement for a token on sensitive actions. The attribute values themselves are covered in the headers reference of Chapter 1.</p>
+<p><strong>How I decide.</strong> I start from the cookie's job. A first-party session cookie gets Lax. A cookie guarding money movement or administration gets Strict, or Lax plus a token. Only a cookie that must live in a third-party context gets None, and then I add CSRF tokens, an Origin check and, where supported, the <code>Partitioned</code> attribute (VERIFY support).</p>
+<p><strong>What it cannot do.</strong> A page on a sibling subdomain counts as the same site, so SameSite does nothing against it. Older browsers ignore the attribute. Browsers differ on the default when it is missing, so I always set it explicitly and test the forged cross-site POST I think is blocked. The values themselves are tabulated in the headers reference of Chapter 1, and the request-by-request matrix is in this chapter's CSRF topic.</p>
 </div>
 </div>
 

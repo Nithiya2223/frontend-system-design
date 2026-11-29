@@ -35,3 +35,29 @@ Facts were checked against the sources below. Text, code and diagrams are origin
 ## Code verification (2026-11-18, Node 22, sandbox without network)
 - Executed successfully: fetch-headers, read-headers, express-headers (demo mode), latency-math, encapsulation, tcp-udp, dns-lookup, raw-http, fetch-timeout, retry-backoff, polling, rest-pagination, rest-idempotency, graphql-query, url-parse, tcp-connect-time, compression-demo, dedupe-debounce, api-client, bff.
 - Syntax-checked only (need `npm install` for express or ws, or run in a browser): sse-server, sse-client, ws-server, ws-client, express-cache, express-cors, perf-timing.
+
+## Chapter 2: Security
+
+Diagrams: every figure is original (Mermaid or a styled table). No diagram from the web was embedded, so there are **no reused diagrams and no credit lines**. Web diagrams were not copied, and no screenshots of videos or slides were used.
+
+| Claim in the chapter | Source | Status |
+| --- | --- | --- |
+| OWASP Top 10:2025 is the current edition. Categories A01 Broken Access Control, A02 Security Misconfiguration, A03 Software Supply Chain Failures (new), A04 Cryptographic Failures, A05 Injection, A06 Insecure Design, A07 Authentication Failures, A08 Software or Data Integrity Failures, A09 Security Logging and Alerting Failures, A10 Mishandling of Exceptional Conditions (new). SSRF is folded into A01. | owasp.org/Top10/2025/ | Category names seen in search results (several secondary sites agree). Page itself not fetched. VERIFY the edition before an interview. |
+| Trusted Types support: Chromium 83+, Safari 26+, Firefox 148+ (Baseline since February 2026) | Search results (uriports.com, dev.to, MDN compatibility data discussion) | Secondary sources. VERIFY on MDN or caniuse. |
+| India DPDP Rules notified 13 November 2025. Phase 1 on notification, consent-manager provisions after 12 months (13 November 2026), most substantive obligations after 18 months (about 13 May 2027). | Search results (several law-firm notes, a Lok Sabha answer dated 12.08.2026) | Secondary sources. Legal detail, so VERIFY with counsel. Not legal advice. |
+| PCI DSS 4.0.1 requirement 6.4.3 (payment page scripts authorised, integrity-assured, inventoried and justified) and 11.6.1 (detect tampering of scripts and security-impacting HTTP headers) | Search results (PCI SSC guidance referenced by several vendors) | Secondary sources. VERIFY the exact wording with the PCI SSC documents. |
+| csurf is archived and unmaintained. Alternatives named: csrf-csrf (signed double submit) and csrf-sync (synchronizer token). | Search results (GitHub project pages, OWASP CSRF cheat sheet) | Seen in search results. VERIFY current versions before use. |
+| PKCE: S256 challenge is the Base64URL SHA-256 of the verifier. Test vector verifier dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk gives challenge E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM. | RFC 7636, Appendix B | Reproduced from memory and **confirmed by running pkce.js** (the output matches). |
+| Implicit flow discouraged, authorization code with PKCE recommended for browser apps | OAuth 2.0 Security Best Current Practice (RFC 9700), OAuth 2.1 draft | From established knowledge. Not fetched. VERIFY the status of OAuth 2.1. |
+| JWT verification rules (pin algorithm, check exp, iss, aud) | RFC 8725 (JWT Best Current Practices) | From established knowledge. Not fetched. |
+| Node.js `vm` module is not a security mechanism | Node.js documentation for the vm module | From established knowledge. Not fetched. |
+| Cloud metadata endpoint 169.254.169.254, and a token-based metadata service (AWS IMDSv2) | Cloud provider documentation | From established knowledge. VERIFY per provider. |
+| Cookie `Partitioned` support, Global Privacy Control duties under CCPA and CPRA, HSTS preload requirements, shorter certificate lifetimes | Various | From established knowledge, marked VERIFY in the text. |
+
+### Items marked VERIFY in Chapter 2
+Browser support (Trusted Types, Partitioned cookies, auto-upgrade of passive mixed content), the current OWASP edition, CSP `report-to` support, the latest npm provenance commands, GitHub Actions versions, every legal detail (GDPR, CCPA and CPRA, DPDP dates and duties, PCI DSS requirement text, HIPAA), Public Suffix List library names, and header scanner availability.
+
+### Code verification for Chapter 2 (Node 22, sandbox without network)
+- Executed successfully: same-origin, encode-output, csp-nonce-server, schema-validate, upload-check, csrf-token, cors-config, postmessage-handler, pkce, jwt-demo, refresh-rotation, login-cookie, safe-redirect, prototype-pollution, sri-hash, ssrf-safe-fetch, eval-vs-safe, safe-path-and-exec, consent-gate, permissions-policy, scan-secrets, check-headers, and demo-app/selftest.js (12 attack-and-defense checks, all passing).
+- Syntax-checked only (need a browser or `npm install`): dom-xss, trusted-types, dompurify-usage, helmet-setup, csrf-express, iframe-sandbox.html. Configuration examples (dependabot.yml, renovate.json, ci-hardening.yml) were not run.
+- Inline snippets in the chapter text (React, Angular, Zod, node-postgres, `tls.connect`, `ws` verifyClient, `window.open`) were not run.

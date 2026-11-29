@@ -368,3 +368,6 @@ section.cheatsheet table.annot caption { font-size: 8.5pt; padding-bottom: 1mm; 
 code, table.ref td:first-child, table.annot td:first-child, table.index td:first-child { hyphens: none; -webkit-hyphens: none; }
 table.ref td.dir, table.ref th:nth-child(2) { white-space: nowrap; }
 table.annot td.dir, table.index td.dir { white-space: nowrap; }
+
+/* Cheat sheet columns: a list never splits across the two columns, and its heading stays with it. */
+section.cheatsheet .cols ul { break-inside: avoid; }
