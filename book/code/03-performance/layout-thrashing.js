@@ -8,7 +8,7 @@ const page = `<!doctype html><meta charset="utf-8"><style>.row{width:200px;paddi
   const rows = [];
   for (let i = 0; i < N; i += 1) { const d = document.createElement('div'); d.className = 'row'; d.textContent = 'Row ' + i; document.getElementById('list').append(d); rows.push(d); }
 
-  // INSECURE-for-performance: read, write, read, write... Each read of offsetWidth must flush the pending style change, so
+  // Slow version: read, write, read, write... Each read of offsetWidth must flush the pending style change, so
   // the browser lays out the whole page N times. This is "layout thrashing".
   window.thrash = () => { const t = performance.now(); for (const r of rows) { const w = r.parentNode.offsetWidth; r.style.width = (w / 2) + 'px'; } return performance.now() - t; };
 

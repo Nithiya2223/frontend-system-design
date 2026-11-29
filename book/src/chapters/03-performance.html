@@ -133,7 +133,7 @@ flowchart TB
   <p class="credit">Concept: the load timeline used in web.dev's Web Vitals and Lighthouse documentation. Redrawn from scratch, with illustrative times, not measured data.</p>
 </figure>
 <p>
-  Read the network lane first: nothing can paint before TTFB, so a slow server delays every later metric. The black blocks on the main-thread lane are long tasks. The tap at 3.8 seconds lands just after one ends, and the hatched bar to its right is the time the user waits, which is what INP records. In a real page the lanes overlap more, and the whole point of optimizing is to shorten the chain on the left and thin out the black blocks.
+  Read the network lane first: nothing can paint before TTFB, so a slow server delays every later metric. The black blocks on the main-thread lane are long tasks. The tap at about 3.4 seconds lands just after one ends, and the hatched bar to its right is the time the user waits, which is what INP records. In a real page the lanes overlap more, and the whole point of optimizing is to shorten the chain on the left and thin out the black blocks.
 </p>
 
 <h3 id="s3-bottlenecks">Where bottlenecks occur</h3>
@@ -1535,6 +1535,226 @@ flowchart TB
   <li>Does a service worker work on HTTP? (Only on HTTPS and localhost.)</li>
   <li>How do you test it? (A real server, DevTools, and offline mode.)</li>
   <li>What does Workbox add? (Ready-made strategies, precaching and expiry.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 3.8 -->
+<h2 id="s3-network">Network optimization</h2>
+<p class="overview">Once files are small and cacheable, the remaining network cost is mostly waiting: for connections, for the server, and for the browser to discover what it needs. This topic covers what HTTP/2 and HTTP/3 changed, how to tell the browser about important resources early, how to cut round trips, and how to behave when the connection is poor or gone. Protocol details are in Chapter 1.</p>
+
+<h3 id="s3-http2-3">HTTP/2 and HTTP/3 in practice</h3>
+<p>
+  Chapter 1 explains how the three HTTP versions work (<a class="secref" href="#sec-http-versions"></a>). Here the question is what they change about <em>how you build a page</em>. Under HTTP/1.1 a browser opens up to six connections per host, and each carries one request at a time, so many small files queue. <strong>HTTP/2</strong> sends many requests at once over one connection (<strong>multiplexing</strong>) and compresses headers. <strong>HTTP/3</strong> runs on QUIC over UDP, so one lost packet stalls only its own stream, and a new connection needs fewer round trips because the transport and TLS handshakes are combined. My script serves 24 requests of 100 ms each. Over HTTP/1.1 with six sockets it took about 420 ms, because requests go through in four waves. Over one HTTP/2 session it took about 110 ms.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/h2-multiplexing.js"></code></pre>
+<p>
+  Multiplexing makes several old HTTP/1.1 workarounds unnecessary, and some of them harmful. <a class="figref" href="#f3-h1-habits"></a> lists the habits and what to do now. The main change is that you can ship <strong>more, smaller, individually cached files</strong> without paying one connection each. The limit is not zero: every request still has overhead, and a very large number of tiny modules makes the browser discover files late, so bundle sensibly (<a class="secref" href="#s3-splitting"></a>).
+</p>
+<figure class="diagram" id="f3-h1-habits">
+  <table class="stack">
+    <thead><tr><th>HTTP/1.1 habit</th><th>Why it existed</th><th>With HTTP/2 and HTTP/3</th></tr></thead>
+    <tbody>
+      <tr><td>Concatenate everything into one file</td><td>Fewer requests</td><td>Split into route and vendor chunks. A small change no longer invalidates the whole bundle</td></tr>
+      <tr><td>Image sprites</td><td>Fewer requests</td><td>Use separate files or inline SVG</td></tr>
+      <tr><td>Domain sharding (<code>img1.</code>, <code>img2.</code>)</td><td>More than six connections</td><td>Harmful: each extra host adds DNS, connection and TLS cost, and splits prioritisation</td></tr>
+      <tr><td>Inlining many assets as data URLs</td><td>Fewer requests</td><td>Only for tiny, critical items. Inlined bytes are never cached on their own</td></tr>
+      <tr><td>Cookie-free static domain</td><td>Cookies on every request</td><td>Header compression reduces the cost. Keep cookies small anyway</td></tr>
+      <tr><td>Server push</td><td>Send files before they are asked for</td><td>Removed from Chrome. Use preload, or <code>103 Early Hints</code> (VERIFY support)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>HTTP/1.1 optimizations and what to do under HTTP/2 and HTTP/3</figcaption>
+</figure>
+<p>
+  Two cautions. First, a protocol does not fix a slow server or a heavy page: multiplexing helps when many requests wait for the network, not when the server takes a second to answer. Second, HTTP/3 helps most on lossy, mobile networks, and is usually switched on at the CDN or load balancer, with browsers learning about it from an <code>Alt-Svc</code> header (VERIFY adoption on your CDN). Your job as a frontend developer is mostly to confirm in the DevTools Network panel (the <em>Protocol</em> column shows <code>h2</code> or <code>h3</code>) that your assets are actually served over it.
+</p>
+
+<h3 id="s3-hints">Resource hints: preconnect, preload and prefetch</h3>
+<p>
+  A browser discovers resources as it parses. A hero image requested by JavaScript, or a font named inside a CSS file, is found late, after the files that mention it have downloaded. <strong>Resource hints</strong> let you say what will be needed, so the browser starts early. <a class="figref" href="#f3-hints"></a> compares them. They are cheap to add and easy to overuse: a hint that is wrong wastes bandwidth that something important needed, so measure after adding one.
+</p>
+<figure class="diagram" id="f3-hints">
+  <table class="stack">
+    <thead><tr><th>Hint</th><th>What the browser does</th><th>Use it for</th><th>Cost if wrong</th></tr></thead>
+    <tbody>
+      <tr><td><code>dns-prefetch</code></td><td>Resolves the host name only</td><td>Third-party hosts you will use soon</td><td>Almost none</td></tr>
+      <tr><td><code>preconnect</code></td><td>DNS, TCP and TLS to an origin</td><td>The one or two origins that hold critical files (API, CDN, fonts)</td><td>An idle connection. Many of them compete for bandwidth</td></tr>
+      <tr><td><code>preload</code></td><td>Fetches a file now, at high priority, for this page</td><td>The LCP image, a key font, a late-discovered script or style</td><td>Wasted bytes and delayed other files. Needs the right <code>as</code> and <code>crossorigin</code></td></tr>
+      <tr><td><code>modulepreload</code></td><td>Fetches and parses an ES module and its imports</td><td>Entry modules of a route</td><td>As for preload</td></tr>
+      <tr><td><code>prefetch</code></td><td>Fetches at low priority for a <em>future</em> page</td><td>The likely next route's code and data</td><td>Data use, especially on mobile plans</td></tr>
+      <tr><td>Speculation Rules (<code>prerender</code>)</td><td>Loads a whole next page in the background</td><td>Highly predictable next steps</td><td>Server load, analytics side effects. Chromium only (VERIFY)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Resource hints compared: what each starts, when to use it, and the cost of a wrong guess</figcaption>
+  <p class="credit">Concept: the resource hint comparison in MDN and web.dev guidance on preload and preconnect. Redrawn from scratch as a new table, nothing copied.</p>
+</figure>
+<p>
+  The script shows the effect of one preload. A page loads a small script, which requests <code>/config.json</code>, which names the hero image, so the image is discovered only after two earlier requests (a <strong>dependency chain</strong>). With a <code>&lt;link rel="preload" as="image" fetchpriority="high"&gt;</code> in the HTML, the image request starts at about 6 ms, not about 320 ms, and the measured LCP dropped from about 484 ms to about 324 ms. The numbers come from a local test with simulated delays, so treat them as direction, not a promise. The better fix is often to remove the chain, for example by putting the image in the HTML, and to use the hint only where that is not possible.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/resource-hints.js"></code></pre>
+<p>Typical hints in the <code>&lt;head&gt;</code>, with the details that people get wrong:</p>
+<pre><code class="language-html">&lt;!-- Warm up the one origin that serves critical files. crossorigin is needed when the files are fetched with CORS (fonts, fetch). --&gt;
+&lt;link rel="preconnect" href="https://cdn.example.com" crossorigin&gt;
+&lt;!-- A cheap fallback for a host you may use later. --&gt;
+&lt;link rel="dns-prefetch" href="https://analytics.example.com"&gt;
+&lt;!-- A font is only discovered after the CSS is parsed. Fonts always need crossorigin, even from the same origin. --&gt;
+&lt;link rel="preload" href="/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin&gt;
+&lt;!-- Next page: low priority, used only when the browser is idle. --&gt;
+&lt;link rel="prefetch" href="/checkout.4f1c9a.js" as="script"&gt;</code></pre>
+
+<h3 id="s3-priority-hints">Priority hints and loading priority</h3>
+<p>
+  The browser gives every request a <strong>priority</strong> from its type and position: CSS and blocking scripts are high, images start low and are raised if they are in the viewport, and <code>async</code> scripts are low. The <strong><code>fetchpriority</code></strong> attribute (<code>high</code>, <code>low</code> or <code>auto</code>) lets you nudge that guess, on <code>img</code>, <code>link</code>, <code>script</code> and <code>fetch()</code>. It is a hint and not a command, and works inside a priority class, so it cannot make a late-discovered file early. <a class="figref" href="#f3-priority-flow"></a> shows how to choose.
+</p>
+<figure class="diagram" id="f3-priority-flow">
+  <pre class="mermaid">
+flowchart TB
+  A["A resource on the page"] -->|"is it the LCP element?"| B{"LCP image?"}
+  B -->|"yes"| C["In the HTML, eager, fetchpriority high"]
+  B -->|"no"| D{"Below the fold?"}
+  D -->|"yes"| E["loading lazy, fetchpriority low if needed"]
+  D -->|"no"| F{"Needed for first paint?"}
+  F -->|"yes"| G["Keep default, or preload if discovered late"]
+  F -->|"no"| H["async or defer, or fetchpriority low"]
+  </pre>
+  <figcaption>Choosing a loading priority for each resource</figcaption>
+</figure>
+<p>
+  Priority hints and lazy loading work together: lower the priority of the carousel's later slides and the below-the-fold images so the hero and CSS get the bandwidth first. Do not lower the priority of anything that is needed for the first view, and do not mark many things <code>high</code>, because then nothing stands out. Image-specific advice, such as never lazy-loading the LCP image, is in <a class="secref" href="#s3-image-priority"></a>. In DevTools the Network panel can show a <em>Priority</em> column, which is the quickest way to see the browser's actual decision.
+</p>
+
+<h3 id="s3-cdn-trips">CDN, edge and fewer round trips</h3>
+<p>
+  Each new connection costs several <strong>round trips</strong> before the first byte of the page arrives, and a round trip across a continent is about 100 ms or more. <a class="figref" href="#f3-roundtrips"></a> counts them: DNS (<a class="secref" href="#sec-dns"></a>), a TCP handshake (<a class="secref" href="#sec-tcp"></a>), a TLS handshake (<a class="secref" href="#sec-tls"></a>), then the request itself. You cannot make the speed of light faster, so you reduce the number of trips and the distance of each one.
+</p>
+<figure class="diagram" id="f3-roundtrips">
+  <pre class="mermaid">
+sequenceDiagram
+  participant B as Browser
+  participant D as DNS
+  participant S as Server
+  B->>D: Where is example.com?
+  D-->>B: The address
+  B->>S: TCP handshake
+  S-->>B: TCP handshake reply
+  B->>S: TLS handshake
+  S-->>B: TLS handshake reply
+  B->>S: GET the page
+  S-->>B: The first byte of the page
+  </pre>
+  <figcaption>The round trips before the first byte of a page on a brand-new connection</figcaption>
+</figure>
+<p>
+  Four moves cut that cost. A <strong>CDN</strong> (<a class="secref" href="#sec-cdn"></a>) puts a cache and the TLS endpoint near the user, so the handshake and often the whole response travel a short distance. <strong>Connection reuse</strong> (keep-alive, HTTP/2 and HTTP/3) pays the handshake once per origin, so fewer origins are better. <strong>Early hints and preconnect</strong> start the connection while the server is still preparing the page. And <strong>fewer dependent requests</strong> removes whole round trips: the largest wins come from not chaining calls that could run together. <a class="figref" href="#f3-trip-savers"></a> lists the main techniques and their cost.
+</p>
+<figure class="diagram" id="f3-trip-savers">
+  <table class="stack">
+    <thead><tr><th>Technique</th><th>What it saves</th><th>Trade-off</th></tr></thead>
+    <tbody>
+      <tr><td>CDN or edge cache</td><td>Distance for every request</td><td>Invalidation, cost, a cache key to design</td></tr>
+      <tr><td>Fewer origins</td><td>DNS and connection per host</td><td>Third parties may force extra hosts</td></tr>
+      <tr><td>Parallel instead of sequential calls</td><td>A whole round trip per avoided wait</td><td>Only for calls that do not depend on each other</td></tr>
+      <tr><td>One composed response (BFF, GraphQL)</td><td>Several client round trips become one</td><td>A server layer to build and own</td></tr>
+      <tr><td>Redirect removal</td><td>A full round trip per hop (<code>http</code> to <code>https</code>, <code>www</code>, trailing slash)</td><td>Link and canonical-URL hygiene</td></tr>
+      <tr><td>TLS 1.3, HTTP/3, 0-RTT resumption</td><td>Handshake round trips</td><td>0-RTT data can be replayed, so use it for safe requests only</td></tr>
+      <tr><td>Preconnect and early hints</td><td>Connection time overlaps with server time</td><td>Idle connections if the guess is wrong</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Ways to remove round trips, and what each one costs</figcaption>
+</figure>
+<p>
+  Data calls are where frontend code most often wastes trips. The script below makes three independent calls of 120 ms each. Awaiting them one after another (a <strong>request waterfall</strong>) took about 401 ms. Starting them together with <code>Promise.all</code> took about 125 ms, 3.2 times faster, because the total is the slowest call and not the sum. Calls that truly depend on each other cannot run together, so remove the dependency: let a backend-for-frontend (<a class="secref" href="#sec-bff"></a>) or a GraphQL query return both, or start the second call as early as its inputs allow.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/parallel-requests.js"></code></pre>
+
+<h3 id="s3-offline">Offline and slow-network design</h3>
+<p>
+  Many users are on trains, in lifts or on congested mobile data, and "online" often means slow and unreliable rather than connected. A resilient app has a plan for each state. <a class="figref" href="#f3-network-states"></a> shows the states and how the app should behave in them. The goal is that the page stays useful and honest: show what you have, say what is stale, and queue what the user did.
+</p>
+<figure class="diagram" id="f3-network-states">
+  <pre class="mermaid">
+stateDiagram-v2
+  [*] --> Fast : connection is good
+  Fast --> Slow : latency rises or data saver is on
+  Slow --> Offline : the connection drops
+  Offline --> Slow : the connection returns
+  Slow --> Fast : the connection recovers
+  Offline --> Offline : actions are saved to a queue
+  </pre>
+  <figcaption>Network states an app should handle, and the transitions between them</figcaption>
+</figure>
+<p>
+  In practice this means four layers. <strong>Cache the shell and key content</strong> with a service worker (<a class="secref" href="#s3-sw"></a>), so a return visit opens without the network. <strong>Adapt to the connection</strong>: read <code>navigator.connection</code> where it exists, honour the data-saver setting, and skip autoplay video and heavy decoration on slow links (the API is not in every browser, so treat it as progressive enhancement, VERIFY). <strong>Show progress and state</strong>: skeletons, optimistic updates, and a visible offline banner. <strong>Retry and queue writes</strong> with backoff, and make writes idempotent so a retry cannot double-charge (<a class="secref" href="#sec-retries"></a>). The first script is a worker that precaches the shell and falls back to an offline page. The second adapts the page to slow connections and online or offline events.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/service-worker-offline.js"></code></pre>
+<pre><code class="language-javascript" data-src="03-performance/network-aware.js"></code></pre>
+<p>
+  Test it the way users experience it: use the DevTools network throttling presets (<em>Slow 4G</em>, <em>Offline</em>) and, for real conditions, WebPageTest on a mobile profile (<a class="secref" href="#s3-tools"></a>). Design budgets for the typical user and not the office connection.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What do HTTP/2 and HTTP/3 change for a frontend developer?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> HTTP/2 multiplexes many requests over one connection and compresses headers, so many small files stop being expensive. HTTP/3 does the same over QUIC, which removes transport-level head-of-line blocking and shortens connection setup.</p>
+<ul>
+  <li><strong>HTTP/1.1:</strong> six connections per host, one request each at a time. Files queue, so teams concatenated and sharded domains.</li>
+  <li><strong>HTTP/2:</strong> one connection, many streams. A lost TCP packet still stalls every stream, because TCP delivers bytes in order.</li>
+  <li><strong>HTTP/3:</strong> QUIC over UDP. Streams recover independently, the handshake combines transport and TLS, and a connection survives a change of network.</li>
+</ul>
+<p><strong>What I change in practice.</strong> I stop concatenating everything and split by route and vendor so caching is precise. I avoid domain sharding. I drop server push and use preload or early hints. I keep the number of origins low, because each still costs DNS and a handshake.</p>
+<p><strong>What it does not fix.</strong> A slow server, large files, long dependency chains, or heavy JavaScript. In my test, 24 requests of 100 ms took about 420 ms on six HTTP/1.1 sockets and about 110 ms on one HTTP/2 session.</p>
+<p><strong>How I verify.</strong> The Network panel Protocol column shows <code>h2</code> or <code>h3</code>. HTTP/3 is normally enabled at the CDN and advertised with <code>Alt-Svc</code>, so a first visit may still use HTTP/2.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why was server push removed? (Hard to use correctly, it often sent files already cached, and preload is simpler.)</li>
+  <li>Does HTTP/2 make bundling pointless? (No. Hundreds of tiny modules still add overhead and late discovery.)</li>
+  <li>Is 0-RTT always safe? (No. The early data can be replayed, so only for idempotent requests.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Explain preload, prefetch, preconnect and fetchpriority. When do you use each?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> They all tell the browser something it cannot work out early. They differ in how much they start and for which page.</p>
+<ul>
+  <li><strong><code>preconnect</code>:</strong> sets up DNS, TCP and TLS to an origin you will use soon. Use it for one or two critical origins.</li>
+  <li><strong><code>dns-prefetch</code>:</strong> only resolves the name. Cheap, for lower-priority hosts.</li>
+  <li><strong><code>preload</code>:</strong> downloads one file now, at high priority, for <em>this</em> page: the LCP image, a font, a late-found script. It needs the correct <code>as</code>, and <code>crossorigin</code> for fonts.</li>
+  <li><strong><code>prefetch</code>:</strong> downloads at low priority for a <em>future</em> navigation, such as the next route.</li>
+  <li><strong><code>fetchpriority</code>:</strong> raises or lowers the priority of a request the browser already knows about. It does not make discovery earlier.</li>
+</ul>
+<p><strong>Risks.</strong> Every hint spends bandwidth. A preloaded file that is not used in a few seconds triggers a console warning and may have delayed something that mattered. Too many <code>preconnect</code> hosts compete with each other.</p>
+<p><strong>Better first.</strong> Remove the reason for the late discovery: put the hero image in the HTML instead of fetching it from JavaScript, and inline critical CSS. I add a hint when I cannot. In my test, preload started a chained hero image request at about 6 ms instead of 320 ms, and LCP fell from about 484 to 324 ms.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why does a font preload need <code>crossorigin</code>? (Fonts are fetched in CORS mode, so without it the preload is wasted and the font downloads twice.)</li>
+  <li>How do you know a preload helped? (Compare the waterfall and LCP in lab, then in field data.)</li>
+  <li>What is the Speculation Rules API? (Prefetch or prerender of a next page, Chromium only for now.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you make a web app work well on slow or flaky networks?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Send less, make fewer round trips, keep data close, and degrade gracefully. Then test on a throttled profile, because office networks hide the problem.</p>
+<ul>
+  <li><strong>Send less:</strong> Brotli, code splitting, modern image formats, small critical path. Budget for a mid-range phone on 4G.</li>
+  <li><strong>Fewer round trips:</strong> a CDN near users, fewer origins, parallel requests, composed API responses, no redirect chains.</li>
+  <li><strong>Cache aggressively:</strong> hashed assets as immutable, a service worker for the shell and key content, SWR for data.</li>
+  <li><strong>Adapt:</strong> respect data-saver, lighter media on slow links, <code>loading="lazy"</code>, and avoid autoplay.</li>
+  <li><strong>Be honest in the UI:</strong> skeletons, progress, an offline banner, optimistic updates with rollback.</li>
+  <li><strong>Make writes safe:</strong> queue them while offline, retry with exponential backoff and jitter, and use idempotency keys.</li>
+</ul>
+<p><strong>Trade-offs.</strong> Offline support adds complexity: cache versioning, sync conflicts and storage limits. I add it where it earns its place, such as a field-work or reading app, and not by default.</p>
+<p><strong>Measure.</strong> Throttle to Slow 4G in DevTools, test on a real mid-range device through WebPageTest, and look at p75 mobile field data. Three independent 120 ms calls took about 401 ms in sequence and about 125 ms in parallel in my script, which is the kind of cheap win I look for first.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you handle conflicting offline edits? (Last-write-wins is simple but lossy. Versioning, merge rules or CRDTs for collaborative data.)</li>
+  <li>What would you cache for a news app? (The shell, recent articles and images, with a size limit.)</li>
+  <li>Does <code>navigator.connection</code> work everywhere? (No, so treat it as an enhancement and measure real timings too.)</li>
 </ul>
 </div>
 </div>
