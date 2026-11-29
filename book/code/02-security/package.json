@@ -1,0 +1,10 @@
+{
+  "name": "security-examples",
+  "private": true,
+  "description": "Runnable examples for Chapter 2 (Security). Most files need no installation.",
+  "dependencies": {
+    "dompurify": "^3.0.0",
+    "express": "^4.19.0",
+    "helmet": "^8.0.0"
+  }
+}

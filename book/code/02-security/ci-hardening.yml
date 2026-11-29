@@ -1,0 +1,15 @@
+# .github/workflows/ci.yml: a least-privilege build. Example only (VERIFY action versions and pin them to commit SHAs).
+name: ci
+on: [pull_request]
+permissions:
+  contents: read                            # the default token can read code and nothing else
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4           # pin to a full commit SHA in a real repository
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts        # exact lockfile versions, and no dependency install scripts
+      - run: npm audit --audit-level=high   # fail on known high-severity advisories
+      - run: npm test

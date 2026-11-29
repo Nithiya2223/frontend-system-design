@@ -312,25 +312,39 @@ const MERMAID_CONFIG = {
     activationBorderColor: '#000000',
   },
   flowchart: { htmlLabels: false, useMaxWidth: true, curve: 'basis' },
-  sequence: { useMaxWidth: true },
+  // Narrower participant boxes and wrapped message text keep sequence diagrams from growing wider than the page.
+  sequence: { useMaxWidth: true, width: 120, actorMargin: 30, wrap: true, wrapPadding: 8 },
 };
 
 /* ------------------- in-browser numbering, figures, markers ---------------- */
 
-/** Runs inside the page after Mermaid has rendered. Must be self-contained. */
-function decorateInPage({ chapterNo }) {
+/**
+ * Runs inside the page after Mermaid has rendered. Must be self-contained.
+ * `external` holds the section and figure labels of earlier chapters, so a later chapter can refer to them
+ * ("see section 1.4.4") and the build writes the right number.
+ */
+function decorateInPage({ chapterNo, external }) {
   const root = document.getElementById('chapter');
   const headings = [];
   const figures = [];
   const marks = [];
+  const headerRows = [];
+  const labels = new Map(); // figure id -> "Figure 1.2.3"
+  const secLabels = new Map(); // heading id -> "1.2.3"
   let part = 0;
   let topic = 0;
   let sub = 0;
+  let sub4 = 0;
   let fig = 0;
   let inTopic = false;
-  const labels = new Map();
 
-  for (const el of Array.from(root.querySelectorAll('h2, h3, figure.diagram'))) {
+  const numbered = (el, label, level) => {
+    el.insertAdjacentHTML('afterbegin', `<span class="num">${label}</span>`);
+    secLabels.set(el.id, label);
+    headings.push({ level, id: el.id, text: `${label}  ${el.textContent.replace(label, '').trim()}`, label });
+  };
+
+  for (const el of Array.from(root.querySelectorAll('h2, h3, h4.sub, figure.diagram'))) {
     if (el.tagName === 'H2') {
       if (el.classList.contains('part')) {
         part += 1;
@@ -340,20 +354,23 @@ function decorateInPage({ chapterNo }) {
       } else {
         topic += 1;
         sub = 0;
+        sub4 = 0;
         fig = 0;
         inTopic = true;
-        const label = `${chapterNo}.${topic}`;
-        el.id = `h-${chapterNo}-${topic}`;
-        el.insertAdjacentHTML('afterbegin', `<span class="num">${label}</span>`);
-        headings.push({ level: 2, id: el.id, text: `${label}  ${el.textContent.replace(label, '').trim()}`, label });
+        el.id = el.id || `h-${chapterNo}-${topic}`;
+        numbered(el, `${chapterNo}.${topic}`, 2);
       }
     } else if (el.tagName === 'H3') {
       if (!inTopic || el.classList.contains('q')) continue;
       sub += 1;
-      const label = `${chapterNo}.${topic}.${sub}`;
-      el.id = `h-${chapterNo}-${topic}-${sub}`;
-      el.insertAdjacentHTML('afterbegin', `<span class="num">${label}</span>`);
-      headings.push({ level: 3, id: el.id, text: `${label}  ${el.textContent.replace(label, '').trim()}`, label });
+      sub4 = 0;
+      el.id = el.id || `h-${chapterNo}-${topic}-${sub}`;
+      numbered(el, `${chapterNo}.${topic}.${sub}`, 3);
+    } else if (el.tagName === 'H4') {
+      if (!inTopic || sub === 0) throw new Error(`h4.sub "${el.textContent.trim()}" must sit inside a numbered subtopic`);
+      sub4 += 1;
+      el.id = el.id || `h-${chapterNo}-${topic}-${sub}-${sub4}`;
+      numbered(el, `${chapterNo}.${topic}.${sub}.${sub4}`, 4);
     } else {
       fig += 1;
       const label = `Figure ${chapterNo}.${inTopic ? topic : 0}.${fig}`;
@@ -370,21 +387,68 @@ function decorateInPage({ chapterNo }) {
   const referenced = new Set();
   for (const a of Array.from(root.querySelectorAll('a.figref'))) {
     const id = (a.getAttribute('href') || '').slice(1);
-    if (!labels.has(id)) throw new Error(`figure reference to unknown figure "#${id}"`);
-    a.textContent = labels.get(id);
-    referenced.add(id);
+    if (labels.has(id)) {
+      a.textContent = labels.get(id);
+      referenced.add(id);
+    } else if (external.fig[id]) {
+      a.textContent = external.fig[id]; // a figure in an earlier chapter
+    } else {
+      throw new Error(`figure reference to unknown figure "#${id}"`);
+    }
   }
   const unreferenced = figures.filter((f) => !referenced.has(f.id)).map((f) => f.label);
   if (unreferenced.length) throw new Error(`figures never referenced in the text: ${unreferenced.join(', ')}`);
 
+  for (const a of Array.from(root.querySelectorAll('a.secref, a.numref'))) {
+    const id = (a.getAttribute('href') || '').slice(1);
+    const label = secLabels.get(id) || external.sec[id];
+    if (!label) throw new Error(`section reference to unknown heading "#${id}"`);
+    // secref reads "section 1.2.8"; numref gives just "1.2.8" (for lists and notes).
+    a.textContent = a.classList.contains('numref') ? label : `section ${label}`;
+  }
+
+  /* Header reference tables: every row needs a direction label; every header gets an index anchor. */
+  const DIRS = ['REQUEST', 'RESPONSE', 'BOTH'];
+  const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const seenHeaders = new Set();
+  const rowText = (tr) => tr.textContent.replace(/\s+/g, ' ').trim().slice(0, 50);
+  for (const table of Array.from(root.querySelectorAll('table.ref, table.annot'))) {
+    const isRef = table.classList.contains('ref');
+    for (const tr of Array.from(table.querySelectorAll('tbody tr'))) {
+      const dir = tr.dataset.dir;
+      if (!DIRS.includes(dir)) throw new Error(`row without a direction (REQUEST, RESPONSE or BOTH): "${rowText(tr)}"`);
+      const cell = tr.querySelector('td.dir');
+      if (!cell || cell.textContent.trim() !== dir) {
+        throw new Error(`direction cell missing, or different from data-dir="${dir}": "${rowText(tr)}"`);
+      }
+      if (!isRef || !tr.dataset.header) continue;
+      const name = tr.dataset.header;
+      const id = `hdr-${slug(name)}`;
+      if (seenHeaders.has(id)) throw new Error(`header listed twice in the reference: ${name}`);
+      seenHeaders.add(id);
+      const group = tr.parentElement.classList.contains('grp') ? tr.parentElement.lastElementChild : tr;
+      const s = document.createElement('span');
+      const e = document.createElement('span');
+      s.id = id;
+      e.id = `${id}-e`;
+      s.className = e.className = 'pgm';
+      tr.firstElementChild.prepend(s);
+      group.lastElementChild.append(e);
+      headerRows.push({ id, name, dir });
+      marks.push({ start: s.id, end: e.id, kind: 'header row', label: name });
+    }
+  }
+
   let n = 0;
-  const blocks = root.querySelectorAll('figure.diagram, table, .codeblock:not(.long), .callout, section.cheatsheet');
+  const blocks = root.querySelectorAll(
+    'figure.diagram, table:not(.ref):not(.index), .codeblock:not(.long), .callout, section.cheatsheet'
+  );
   for (const el of Array.from(blocks)) {
     n += 1;
     const s = document.createElement('span');
     const e = document.createElement('span');
-    s.id = `mk-${n}-s`;
-    e.id = `mk-${n}-e`;
+    s.id = `mk-${chapterNo}-${n}-s`; // chapter number keeps marker ids unique in the full book
+    e.id = `mk-${chapterNo}-${n}-e`;
     s.className = e.className = 'pgm';
     if (el.tagName === 'TABLE') {
       const cells = el.querySelectorAll('th, td');
@@ -407,7 +471,37 @@ function decorateInPage({ chapterNo }) {
     });
   }
 
-  return { html: root.innerHTML, headings, figures, marks };
+  /* Interview answers: 200 to 340 words is about 1.5 to 2.5 minutes at 130 to 150 words per minute. */
+  const answerWords = Array.from(root.querySelectorAll('.qa')).map((qa) => ({
+    q: (qa.querySelector('h3.q') || { textContent: '' }).textContent.trim().slice(0, 70),
+    words: ((qa.querySelector('.answer') || { textContent: '' }).textContent.match(/\S+/g) || []).length,
+  }));
+
+  /* Diagram legibility: Mermaid draws text at 16 px in SVG units; the SVG is then scaled to fit the text column. */
+  const TEXT_WIDTH_PX = (162 / 25.4) * 96; // A4 width 210 mm minus margins 32 mm and 16 mm
+  const MAX_HEIGHT_PX = (175 / 25.4) * 96; // book.css: figure.diagram svg max-height
+  const legibility = [];
+  for (const f of Array.from(root.querySelectorAll('figure.diagram'))) {
+    const svg = f.querySelector('.mermaid-svg svg');
+    if (svg && svg.getAttribute('data-stub')) continue; // offline preview placeholders have no real size
+    const vb = svg && (svg.getAttribute('viewBox') || '').split(/[\s,]+/).map(Number);
+    if (!vb || vb.length !== 4 || !(vb[2] > 0)) continue;
+    const widthScale = Math.min(TEXT_WIDTH_PX, vb[2] * 1.3) / vb[2];
+    const scale = Math.min(widthScale, MAX_HEIGHT_PX / vb[3]);
+    legibility.push({ id: f.id, pt: Math.round(16 * scale * 0.75 * 10) / 10, vbWidth: Math.round(vb[2]) });
+  }
+
+  return {
+    html: root.innerHTML,
+    headings,
+    figures,
+    marks,
+    headerRows,
+    answerWords,
+    legibility,
+    secLabelsOut: Object.fromEntries(secLabels),
+    figLabelsOut: Object.fromEntries(labels),
+  };
 }
 
 /* ------------------------------- HTML pieces ------------------------------ */
@@ -442,8 +536,28 @@ const markerLinks = (c) =>
     .map((m) => `<a href="#${m.start}"></a><a href="#${m.end}"></a>`)
     .join('')}</div>`;
 
-const chapterSection = (c) =>
-  `<section class="chapter pg-${c.id}" id="${c.id}">\n${c.html}\n${NOTES_HTML}\n${markerLinks(c)}\n</section>`;
+const INDEX_MARK = '<!--HEADER-INDEX-->';
+
+/** Alphabetical quick-lookup table of every header in the reference, with printed page numbers. */
+function headerIndexHtml(c, pageOf) {
+  if (!c.headerRows || !c.headerRows.length) return '';
+  const rows = [...c.headerRows].sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }));
+  const body = rows
+    .map(
+      (r) =>
+        `<tr><td><strong>${escapeHtml(r.name)}</strong></td><td class="dir"><strong>${r.dir}</strong></td>` +
+        `<td class="pg"><a href="#${r.id}">${pageOf(r.id)}</a></td></tr>`
+    )
+    .join('\n');
+  return (
+    `<table class="index"><caption>Quick-lookup index: every header in this reference, A to Z. ` +
+    `Page numbers are the numbers printed in the footer.</caption>` +
+    `<thead><tr><th>Header</th><th>Direction</th><th>Page</th></tr></thead><tbody>\n${body}\n</tbody></table>`
+  );
+}
+
+const chapterSection = (c, pageOf) =>
+  `<section class="chapter pg-${c.id}" id="${c.id}">\n${c.html.replace(INDEX_MARK, headerIndexHtml(c, pageOf))}\n${NOTES_HTML}\n${markerLinks(c)}\n</section>`;
 
 function coverHtml(meta) {
   return `<section class="cover">
@@ -460,7 +574,7 @@ function tocHtml(chapters, pageOf) {
     `<li class="${cls}"><a href="#${id}"><span class="t">${escapeHtml(text)}</span><span class="dots"></span><span class="p">${pageOf(id)}</span></a></li>`;
   const parts = chapters.map((c) => {
     const rows = [row('l0', c.id, c.title)];
-    for (const h of c.headings) rows.push(row(h.level === 2 ? 'l1' : 'l2', h.id, h.text));
+    for (const h of c.headings) rows.push(row({ 2: 'l1', 3: 'l2', 4: 'l3' }[h.level], h.id, h.text));
     const figs = c.figures.map((f) => row('lf', f.id, `${f.label}  ${f.caption}`));
     return (
       `<ol class="toc-list">\n${rows.join('\n')}\n</ol>` +
@@ -517,6 +631,7 @@ async function main() {
     };
 
     /* Stage 1: highlight code, render Mermaid, number headings and figures. */
+    const external = { sec: {}, fig: {} }; // labels of earlier chapters, for cross-chapter references
     for (const c of chapters) {
       console.log(`[1/3] Rendering ${c.file}`);
       const withCode = highlightCode(c, hljs);
@@ -541,7 +656,8 @@ async function main() {
                   if (vb.length === 4) svgEl.style.setProperty('--w', `${vb[2]}px`);
                   el.replaceWith(holder);
                 } catch (err) {
-                  throw new Error(`diagram #${n}: ${err && err.message ? err.message : err}`);
+                  const fig = el.closest('figure');
+                  throw new Error(`diagram #${n}${fig && fig.id ? ` (figure ${fig.id})` : ''}: ${err && err.message ? err.message : err}`);
                 }
               }
             },
@@ -552,14 +668,42 @@ async function main() {
         }
       }
       try {
-        Object.assign(c, await page.evaluate(decorateInPage, { chapterNo: c.number }));
+        Object.assign(c, await page.evaluate(decorateInPage, { chapterNo: c.number, external }));
+        Object.assign(external.sec, c.secLabelsOut);
+        Object.assign(external.fig, c.figLabelsOut);
       } catch (err) {
         fail(`${c.file}: ${err.message}`);
       }
+      for (const a of (c.answerWords || []).filter((x) => x.words < 200 || x.words > 340)) {
+        console.log(`      WARNING answer length: ${a.words} words (target 200-340): ${a.q}`);
+      }
+      const small = (c.legibility || []).filter((d) => d.pt < 8);
+      for (const d of small) {
+        const label = (c.figures.find((f) => f.id === d.id) || { label: d.id }).label;
+        console.log(`      WARNING small diagram text: ${label} prints at about ${d.pt} pt (SVG width ${d.vbWidth}, minimum 8 pt). Simplify or shorten labels.`);
+      }
+      if ((c.legibility || []).length) {
+        const pts = c.legibility.map((d) => d.pt);
+        console.log(`      diagram text size: smallest ${Math.min(...pts)} pt, ${small.length} of ${pts.length} below 8 pt`);
+      } else if (c.figures.length) {
+        console.log('      diagram text size: not measured (placeholder diagrams in offline preview)');
+      }
       console.log(
         `      ${c.headings.filter((h) => h.level === 2).length} headings (H2), ` +
-          `${c.headings.filter((h) => h.level === 3).length} subtopics (H3), ${c.figures.length} figures`
+          `${c.headings.filter((h) => h.level === 3).length} subtopics (H3), ` +
+          `${c.headings.filter((h) => h.level === 4).length} sections (H4), ` +
+          `${c.headerRows.length} indexed headers, ${c.figures.length} figures`
       );
+    }
+
+    /* Every id must be unique in the full book, or links and page numbers would point at the wrong place. */
+    const owner = new Map();
+    for (const c of chapters) {
+      for (const m of c.html.matchAll(/\sid="([^"]+)"/g)) {
+        const id = m[1];
+        if (owner.has(id) && owner.get(id) !== c.file) fail(`duplicate id "${id}" in ${owner.get(id)} and ${c.file}`);
+        owner.set(id, c.file);
+      }
     }
 
     /* Stage 2: one PDF per chapter, with the page-split check. */
@@ -568,34 +712,50 @@ async function main() {
         fs.unlinkSync(path.join(OUT, stale));
       }
     }
+    /* Prints until every page number shown in the document (TOC, header index) matches the PDF itself. */
+    const printStable = async (name, htmlFn, outFile, ids) => {
+      let pages = new Map(ids.map((id) => [id, 999])); // same width as real numbers, so layout does not shift
+      for (let pass = 1; pass <= 4; pass += 1) {
+        const info = await printPdf(name, htmlFn((id) => pages.get(id)), outFile);
+        const missing = ids.filter((id) => !info.pageOfDest.has(id));
+        if (missing.length) fail(`${name}: no page found for ${missing.slice(0, 5).join(', ')}`);
+        const next = new Map(ids.map((id) => [id, info.pageOfDest.get(id)]));
+        const stable = ids.every((id) => next.get(id) === pages.get(id));
+        pages = next;
+        if (stable) return { info, pages };
+      }
+      return fail(`${name}: page numbers did not settle after 4 passes.`);
+    };
+
     const problems = [];
     for (const c of chapters) {
-      const info = await printPdf(`pdf-${c.id}`, documentHtml(c.title, [c], chapterSection(c)), path.join(OUT, c.pdfName));
+      const ids = c.headerRows.map((r) => r.id);
+      const { info } = await printStable(
+        `pdf-${c.id}`,
+        (pageOf) => documentHtml(c.title, [c], chapterSection(c, pageOf)),
+        path.join(OUT, c.pdfName),
+        ids
+      );
       c.pages = info.pageCount;
       console.log(`[2/3] ${c.pdfName}  (${c.pages} pages)`);
       problems.push(...findSplits(info, [c]));
     }
 
-    /* Stage 3: full book. Render, read page numbers back, re-render with real numbers, verify. */
-    const allIds = chapters.flatMap((c) => [c.id, ...c.headings.map((h) => h.id), ...c.figures.map((f) => f.id)]);
-    const bookBody = (pageOf) =>
-      coverHtml(meta) + '\n' + tocHtml(chapters, pageOf) + '\n' + chapters.map(chapterSection).join('\n');
+    /* Stage 3: full book. TOC, list of figures and header index numbers come from the book PDF itself. */
+    const allIds = chapters.flatMap((c) => [
+      c.id,
+      ...c.headings.map((h) => h.id),
+      ...c.figures.map((f) => f.id),
+      ...c.headerRows.map((r) => r.id),
+    ]);
     const bookHtml = (pageOf) =>
-      documentHtml(`${meta.title}: ${meta.subtitle}`, chapters, bookBody(pageOf));
-
-    let pages = new Map(allIds.map((id) => [id, 999])); // placeholder keeps the TOC the same size
-    let info = null;
-    let stable = false;
-    for (let pass = 1; pass <= 3 && !stable; pass += 1) {
-      info = await printPdf('pdf-book', bookHtml((id) => pages.get(id)), path.join(OUT, BOOK_PDF));
-      const missing = allIds.filter((id) => !info.pageOfDest.has(id));
-      if (missing.length) fail(`No page found in the book PDF for: ${missing.slice(0, 5).join(', ')}`);
-      const next = new Map(allIds.map((id) => [id, info.pageOfDest.get(id)]));
-      stable = allIds.every((id) => next.get(id) === pages.get(id));
-      pages = next;
-    }
-    if (!stable) fail('TOC page numbers did not settle after 3 passes.');
-    console.log(`[3/3] ${BOOK_PDF}  (${info.pageCount} pages, TOC verified against the final PDF)`);
+      documentHtml(
+        `${meta.title}: ${meta.subtitle}`,
+        chapters,
+        coverHtml(meta) + '\n' + tocHtml(chapters, pageOf) + '\n' + chapters.map((c) => chapterSection(c, pageOf)).join('\n')
+      );
+    const { info, pages } = await printStable('pdf-book', bookHtml, path.join(OUT, BOOK_PDF), allIds);
+    console.log(`[3/3] ${BOOK_PDF}  (${info.pageCount} pages, TOC and header index verified against the final PDF)`);
     problems.push(...findSplits(info, chapters));
 
     if (problems.length) fail(`Page-split problems:\n  - ${[...new Set(problems)].join('\n  - ')}`);
@@ -612,7 +772,7 @@ async function main() {
     }
     console.log('\nChapters:');
     for (const c of chapters) console.log(`  p.${String(pages.get(c.id)).padStart(3)}  ${c.title}  (${c.pages} pages)`);
-    console.log('\nChecks passed: diagram lint, figure references, page-split check, TOC page numbers.');
+    console.log('\nChecks passed: diagram lint, figure and section references, unique ids, header direction labels, page-split check, TOC and header-index page numbers.');
   } finally {
     await browser.close();
   }

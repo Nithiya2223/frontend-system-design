@@ -20,6 +20,9 @@ Each script starts its own local server, so none of them need the internet.
 | `dedupe-debounce.js` | `node dedupe-debounce.js` | Request deduplication and debounce |
 | `api-client.js` | `node api-client.js` | A Facade/Adapter API client with timeout and retry |
 | `bff.js` | `node bff.js` | A Backend-for-Frontend merging two services |
+| `fetch-headers.js` | `node fetch-headers.js` | Setting request headers with `fetch`, and which headers the client adds itself |
+| `read-headers.js` | `node read-headers.js` | `response.headers.get()` and the CORS rule for which response headers a script can read |
+| `express-headers.js` | `node express-headers.js` | Security and caching header middleware (demo mode needs no install; `node express-headers.js serve` needs `npm install`) |
 | `retry-backoff.js` | `node retry-backoff.js` | Retry with exponential backoff and jitter |
 | `polling.js` | `node polling.js` | Short polling and long polling |
 | `rest-pagination.js` | `node rest-pagination.js` | Cursor pagination |

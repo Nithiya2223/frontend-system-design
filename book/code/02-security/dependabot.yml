@@ -1,0 +1,17 @@
+# .github/dependabot.yml: automated update pull requests. Example only; adjust to your repository.
+version: 2
+updates:
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5            # a small queue is reviewed; a huge one is ignored
+    groups:
+      minor-and-patch:                     # one PR for low-risk updates; majors stay separate for a real review
+        update-types: ["minor", "patch"]
+    labels: ["dependencies"]
+  - package-ecosystem: "github-actions"    # CI actions are dependencies too
+    directory: "/"
+    schedule:
+      interval: "weekly"

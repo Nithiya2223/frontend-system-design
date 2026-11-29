@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Sandboxed third-party widget</title>
+<!-- Start with a full sandbox (no allow-* flags), then add back only what the widget needs. -->
+<iframe
+  src="https://widget.example.com/embed"
+  sandbox="allow-scripts allow-forms"
+  allow="payment 'self'"
+  referrerpolicy="no-referrer"
+  loading="lazy"
+  title="Support chat widget"
+  width="360" height="480"></iframe>
+<!--
+  Never combine "allow-scripts" with "allow-same-origin" for content from YOUR OWN origin: the frame can then remove
+  its own sandbox. For a third-party origin it is safer, because it still cannot reach your page.
+  allow-popups-to-escape-sandbox, allow-top-navigation and allow-modals each add power. Add them only when needed.
+-->

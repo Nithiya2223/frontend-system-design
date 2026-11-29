@@ -37,6 +37,7 @@ book/
   src/fonts/             bundled Source Code Pro (SIL OFL)
   code/<chapter>/        runnable examples (node code/00-sample/debounce.js)
   build/build.js         the pipeline
+  tools/                 helpers: chapter audit, diagram size estimate, offline preview (see below)
   output/                generated PDFs
   STYLE.md               content rules every chapter follows
 ```
@@ -62,7 +63,28 @@ Code blocks over 30 lines may split across pages. Shorter ones, tables and diagr
 2. Headless Chromium renders each `pre.mermaid` to inline SVG with a greyscale theme.
 3. Each chapter is printed to PDF, and its pages are counted.
 4. The full book is printed with a TOC and List of figures. Page numbers are read back from the PDF's named destinations, and the book is re-rendered until they are stable.
-5. Checks that fail the build: Mermaid diagrams over 12 nodes or with unlabelled arrows, unreferenced or unknown figure references, and any figure, table, short code block, callout or cheat sheet that crosses a page.
+5. Checks that fail the build: reference rows without a direction label, duplicate indexed headers, unknown section references, Mermaid diagrams over 12 nodes or with unlabelled arrows, unreferenced or unknown figure references, and any figure, table, short code block, callout or cheat sheet that crosses a page.
 
 Headers and page numbers are CSS `@page` margin boxes, so they need a recent Chromium (131 or newer).
 The TOC lists chapters only, not sub-headings.
+
+## Checking a chapter
+
+```bash
+python3 tools/audit-chapter.py src/chapters/01-networking.html   # structure, answer length, typed numbers, code files
+python3 tools/estimate-diagram-size.py src/chapters/01-networking.html   # rough print size of diagram text
+```
+
+The build itself also warns (it does not fail) when a diagram prints below 8 pt or an interview answer is outside 200 to 340 words.
+
+## No network? Offline preview
+
+When `npm install` is impossible, `bash tools/offline-preview/run.sh` runs the real build with stand-ins for Mermaid and highlight.js. It checks layout, numbering, the table of contents, the header index and page splitting. It does **not** render or syntax-check any diagram. Its output files are named `PREVIEW-...-NO-DIAGRAMS.pdf`. They are never the final book.
+The script refuses to run if the real dependencies are installed.
+
+## Known limits
+
+- Mermaid rendering and text size are verified only by a real build. Until one has run, treat diagram syntax and legibility as unverified. The sources were checked for known hazards, but not rendered.
+- `mermaid/dist/mermaid.min.js` is assumed to exist in Mermaid 11 (VERIFY after `npm install`). The `flowchart.htmlLabels` option may print a deprecation notice in newer Mermaid versions.
+- The page numbers in the table of contents and the header index are read from the PDF itself and re-checked. They are only valid for the PDF they were built in.
+- PDF previews are committed to git. Each commit adds several MB, so consider deleting them from the repository once the real PDFs can be built.

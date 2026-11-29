@@ -327,3 +327,44 @@ section.cheatsheet .cols { columns: 2; column-gap: 6mm; }
 section.cheatsheet .cols h3 { margin: 2mm 0 0.5mm; font-size: 10pt; break-after: avoid; }
 section.cheatsheet .cols ul { margin: 0 0 1mm; padding-left: 4.5mm; }
 section.cheatsheet .cols li { margin-bottom: 0.4mm; line-height: 1.35; }
+
+/* ---- Fourth heading level (reference sections) and group headings ------------------------- */
+h4.sub { font-size: 13pt; font-style: normal; margin: 8mm 0 2mm; padding-bottom: 1mm; border-bottom: 1pt solid #000; }
+h4.sub .num { display: inline-block; min-width: 20mm; }
+h5 { font-size: 10.5pt; margin: 6mm 0 1.5mm; break-after: avoid; break-inside: avoid; text-transform: uppercase; letter-spacing: 0.04em; }
+a.secref { font-weight: 700; }
+.toc li.l3 { padding-left: 20mm; font-size: 9pt; line-height: 1.35; }
+
+/* ---- Header reference: dense seven-column tables that may break between rows ---------------- */
+table.ref, table.index { break-inside: auto; }
+table.ref { font-size: 7.6pt; line-height: 1.3; table-layout: fixed; margin: 2mm 0 5mm; }
+table.ref th, table.ref td { padding: 1mm 1.2mm; overflow-wrap: anywhere; hyphens: auto; }
+table.ref th { font-size: 7.2pt; }
+table.ref code { font-size: 6.8pt; padding: 0 0.3mm; background: #efefef; border-width: 0.2pt; }
+table.ref td.dir, table.annot td.dir, table.index td.dir { font-weight: 700; letter-spacing: 0.02em; }
+table.ref tbody.grp { break-inside: avoid; }
+table.ref tr.sub td { background: #f2f2f2; }
+table.ref tr.sub td:first-child { padding-left: 3mm; font-style: italic; }
+table.ref tr.sub td.dir { font-style: normal; }
+
+table.annot { font-size: 8.5pt; line-height: 1.35; margin: 2mm 0 5mm; }
+table.annot th, table.annot td { padding: 1.2mm 1.6mm; }
+table.annot code { font-size: 7.6pt; }
+
+table.index { font-size: 9pt; line-height: 1.3; margin: 3mm 0 5mm; }
+table.index th, table.index td { padding: 0.8mm 2mm; }
+table.index td.dir { width: 28mm; font-size: 8pt; }
+table.index td.pg { width: 18mm; text-align: right; font-weight: 700; }
+
+table.values { font-size: 9pt; line-height: 1.4; margin: 2mm 0 5mm; }
+table.values th, table.values td { padding: 1.3mm 2mm; }
+table.values code { font-size: 8pt; }
+
+.cheatsheet table.annot { font-size: 8pt; line-height: 1.25; margin: 0; table-layout: fixed; }
+.cheatsheet table.annot th, .cheatsheet table.annot td { padding: 0.7mm 1.4mm; }
+section.cheatsheet table.annot caption { font-size: 8.5pt; padding-bottom: 1mm; }
+
+/* Never hyphenate code, header names or values: a hyphen added by the browser looks like part of the text. */
+code, table.ref td:first-child, table.annot td:first-child, table.index td:first-child { hyphens: none; -webkit-hyphens: none; }
+table.ref td.dir, table.ref th:nth-child(2) { white-space: nowrap; }
+table.annot td.dir, table.index td.dir { white-space: nowrap; }
