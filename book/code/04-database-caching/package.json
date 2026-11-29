@@ -1,0 +1,12 @@
+{
+  "name": "database-caching-examples",
+  "private": true,
+  "description": "Runnable, measured examples for Chapter 4 (Database and Caching). Browser demos need Playwright.",
+  "dependencies": {
+    "playwright": "^1.50.0"
+  },
+  "devDependencies": {
+    "@tanstack/react-query": "^5.0.0",
+    "workbox-build": "^7.0.0"
+  }
+}
