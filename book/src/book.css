@@ -371,3 +371,14 @@ table.annot td.dir, table.index td.dir { white-space: nowrap; }
 
 /* Cheat sheet columns: a list never splits across the two columns, and its heading stays with it. */
 section.cheatsheet .cols ul { break-inside: avoid; }
+
+/* ---- Hand-drawn SVG figures (charts, waterfalls), credit lines, per-topic interview questions -------------------- */
+figure.diagram svg.fig { display: block; width: 100%; height: auto; max-height: 175mm; margin: 0 auto; }
+figure.diagram svg.fig text { font-family: var(--sans); fill: #000; }
+figure.diagram .credit { margin: 1.5mm 0 0; font-size: 8.5pt; line-height: 1.35; font-style: italic; }
+h5.qhead {
+  margin: 9mm 0 3mm; padding: 1.8mm 3mm; font-size: 11pt; letter-spacing: 0.05em;
+  border: 1.4pt solid #000; border-left-width: 4mm; break-after: avoid;
+}
+.qa .followups { margin: 1mm 0 2mm; padding-left: 5mm; font-size: 10pt; line-height: 1.45; }
+.qa .followups li { margin-bottom: 0.6mm; }

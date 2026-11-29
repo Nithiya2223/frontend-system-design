@@ -329,7 +329,7 @@ flowchart LR
 </p>
 <pre><code class="language-javascript" data-src="01-networking/url-parse.js"></code></pre>
 
-<h3>DNS resolution</h3>
+<h3 id="sec-dns">DNS resolution</h3>
 <p>
   Computers route by IP address, but people use names. <strong>DNS</strong> is the distributed lookup service that turns <code>shop.example.com</code> into an address. A <strong>recursive resolver</strong> (run by your ISP or a public service) does the work for you: it asks a root server, then the top-level-domain (TLD) server for <code>com</code>, then the <strong>authoritative</strong> server that owns <code>example.com</code>. Answers carry a <strong>TTL</strong> (time to live) that says how long they may be cached. <a class="figref" href="#fig-dns"></a> shows an uncached lookup.
 </p>
@@ -358,7 +358,7 @@ sequenceDiagram
 </p>
 <pre><code class="language-javascript" data-src="01-networking/dns-lookup.js"></code></pre>
 
-<h3>The TCP three-way handshake</h3>
+<h3 id="sec-tcp">The TCP three-way handshake</h3>
 <p>
   Before sending data, TCP makes both sides agree on starting sequence numbers. The client sends <code>SYN</code>, the server replies <code>SYN-ACK</code>, and the client confirms with <code>ACK</code>. The client may send data right after its <code>ACK</code>, so the handshake costs one round trip before the first byte of the request (<a class="figref" href="#fig-tcp-handshake"></a>).
 </p>
@@ -403,7 +403,7 @@ sequenceDiagram
   One more HTTPS safeguard is <strong>HSTS</strong> (HTTP Strict Transport Security). A site sends <code>Strict-Transport-Security: max-age=63072000; includeSubDomains</code> once over HTTPS, and the browser then refuses plain HTTP for that host for the next two years. This closes the gap where a first request to an <code>http://</code> address could be intercepted and downgraded. It is a RESPONSE header, and its directives are explained in <a class="secref" href="#sec-resp-headers"></a>.
 </p>
 
-<h3>What happens when you type a URL and press Enter</h3>
+<h3 id="sec-url-lifecycle">What happens when you type a URL and press Enter</h3>
 <p>
   This is the most common networking interview question. The network part is a chain of steps, and each step belongs to a layer from <a class="secref" href="#sec-network-layers"></a>. <a class="figref" href="#fig-url-lifecycle"></a> shows the chain with the cache shortcuts that skip steps. What the browser does with the response (parsing, layout, paint) is covered in the rendering chapter.
 </p>
@@ -1204,7 +1204,7 @@ flowchart TD
   <p>When asked "how would you harden a web app with headers", name three layers: HSTS for the transport, CSP and <code>nosniff</code> for what the page may run, and cookie flags plus a strict CORS allow-list for who may use the session.</p>
 </aside>
 
-<h3>Content negotiation and compression</h3>
+<h3 id="sec-compression">Content negotiation and compression</h3>
 <p>
   With <strong>content negotiation</strong> the client lists what it can handle and the server picks one: <code>Accept</code> for format, <code>Accept-Language</code> for language, <code>Accept-Encoding</code> for compression. The server states its choice in <code>Content-Type</code>, <code>Content-Language</code> and <code>Content-Encoding</code>, and adds <code>Vary</code> so caches store one copy per variation (<a class="figref" href="#fig-negotiation"></a>). Compression trades a little CPU for far fewer bytes on text.
 </p>
@@ -1328,7 +1328,7 @@ sequenceDiagram
 </p>
 <pre><code class="language-javascript" data-src="01-networking/express-cors.js"></code></pre>
 
-<h3>HTTP/1.1, HTTP/2 and HTTP/3</h3>
+<h3 id="sec-http-versions">HTTP/1.1, HTTP/2 and HTTP/3</h3>
 <p>
   <strong>HTTP/1.1</strong> sends one request at a time per connection, so browsers open about six connections per host and a slow response blocks the ones behind it (<em>head-of-line blocking</em> at the HTTP level). <strong>HTTP/2</strong> adds <strong>multiplexing</strong>: many streams share one TCP connection as interleaved frames, plus header compression. But one lost TCP segment still stalls all streams. <strong>HTTP/3</strong> runs on QUIC over UDP, so streams recover from loss independently, and it connects faster by merging the transport and TLS handshakes. <a class="figref" href="#fig-http-versions"></a> compares them.
 </p>

@@ -15,9 +15,9 @@
     },
     {
       "number": 3,
-      "title": "Browser Rendering and Web Performance",
-      "slug": "rendering-performance",
-      "status": "planned"
+      "title": "Performance",
+      "slug": "performance",
+      "status": "done"
     },
     {
       "number": 4,
@@ -35,7 +35,8 @@
       "number": 6,
       "title": "Rendering Patterns: CSR, SSR, SSG, ISR",
       "slug": "rendering-patterns",
-      "status": "planned"
+      "status": "planned",
+      "note": "Chapter 3 topic 'Rendering Patterns' already compares CSR, SSR, SSG, ISR, streaming, islands and RSC. Make this chapter framework-specific implementation depth, or merge it."
     },
     {
       "number": 7,

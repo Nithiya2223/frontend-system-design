@@ -1,0 +1,1540 @@
+<h1>Chapter 3: Performance</h1>
+
+<h2 class="part">Chapter at a glance</h2>
+
+<ol>
+  <li>Performance is how fast a page <strong>loads</strong>, how quickly it <strong>responds</strong>, how <strong>stable</strong> it looks and how <strong>smoothly</strong> it runs. Users judge all four, not only load time.</li>
+  <li>Work <strong>metric first</strong>. Measure real users (field data), find which of network, JavaScript, rendering or runtime is the bottleneck, fix the biggest one, then measure again.</li>
+  <li>Most wins come from sending <strong>less</strong> (smaller JavaScript, images, fonts), sending it <strong>sooner</strong> (right priority, cached, close to the user) and <strong>blocking less</strong> (CSS, scripts, long tasks).</li>
+  <li>Where HTML is built (client, server, build time, streamed) decides the first paint and the JavaScript the browser must run. Choose a rendering pattern deliberately.</li>
+  <li>A fast site decays. Budgets in CI and real-user monitoring keep it fast after the first optimization sprint.</li>
+</ol>
+
+<table>
+  <caption>Key terms</caption>
+  <thead><tr><th>Term</th><th>Meaning in one line</th></tr></thead>
+  <tbody>
+    <tr><td>LCP</td><td>Largest Contentful Paint: when the biggest piece of content in the first screen is drawn.</td></tr>
+    <tr><td>INP</td><td>Interaction to Next Paint: how long the page takes to show a result after a click, tap or key press.</td></tr>
+    <tr><td>CLS</td><td>Cumulative Layout Shift: how much visible content moves around unexpectedly.</td></tr>
+    <tr><td>TTFB</td><td>Time to First Byte: how long until the first byte of the HTML arrives.</td></tr>
+    <tr><td>Critical rendering path</td><td>The steps from bytes to pixels: DOM, CSSOM, render tree, layout, paint, composite.</td></tr>
+    <tr><td>Long task</td><td>JavaScript work that blocks the main thread for more than 50 ms.</td></tr>
+    <tr><td>Field data / lab data</td><td>Measurements from real users / from a controlled test run.</td></tr>
+    <tr><td>Hydration</td><td>Attaching JavaScript behaviour to HTML that the server already rendered.</td></tr>
+    <tr><td>p75</td><td>The 75th percentile: the value that three out of four visits are at or below.</td></tr>
+  </tbody>
+</table>
+
+<aside class="callout key-idea">
+  <p>Every example in this chapter has a runnable script that measures the unoptimized and the optimized version in a real browser. The delays are simulated, so the <em>direction and size</em> of each effect are real, and the exact numbers will differ on your machine. Header tables are in Chapter 1 and security trade-offs in Chapter 2. This chapter links to them and does not repeat them.</p>
+</aside>
+
+<h2 class="part newpage">Core concepts</h2>
+
+<!-- ======================================================================= 3.1 -->
+<h2 id="s3-overview">Performance overview</h2>
+<p class="overview">This topic defines what frontend performance covers, follows the path from HTML bytes to pixels, lays the whole page lifetime on one timeline, and maps where bottlenecks hide. Every later topic fixes a problem on that map.</p>
+
+<h3>What frontend performance covers</h3>
+<p>
+  Performance is not one number. A page can load fast and still feel broken if it ignores taps for a second, or jump while you read. Five qualities matter. <strong>Loading</strong>: how soon useful content appears. <strong>Interactivity</strong>: how quickly the page reacts to input. <strong>Visual stability</strong>: whether content stays where it was drawn. <strong>Smoothness</strong>: whether scrolling and animations hold their frame rate. <strong>Efficiency</strong>: how much CPU, memory, battery and data the page uses. <a class="figref" href="#f3-pillars"></a> lists them with the metrics that measure each.
+</p>
+<figure class="diagram" id="f3-pillars">
+  <pre class="mermaid">
+flowchart TB
+  P["Frontend performance"] -->|"first"| A["Loading: TTFB, FCP, LCP"]
+  P -->|"then"| B["Interactivity: INP, TBT"]
+  P -->|"always"| C["Stability: CLS"]
+  P -->|"while running"| D["Smoothness: frame rate"]
+  P -->|"over time"| E["Efficiency: memory, CPU, bytes"]
+  </pre>
+  <figcaption>The five qualities of frontend performance and their metrics</figcaption>
+</figure>
+<p>
+  Read it top to bottom as the order in which a user meets them. The first three are the Core Web Vitals (<a class="secref" href="#s3-monitoring"></a>). Smoothness and efficiency have no single headline metric, which is why they are neglected until a low-end phone struggles. Real performance work also distinguishes <strong>actual</strong> speed (what a stopwatch shows) from <strong>perceived</strong> speed (what the user feels), and tricks such as skeleton screens and optimistic updates improve only the second.
+</p>
+
+<h3 id="s3-crp">The critical rendering path</h3>
+<p>
+  The <strong>critical rendering path</strong> is the sequence the browser follows to turn bytes into pixels. HTML is parsed into the <strong>DOM</strong>. CSS is parsed into the <strong>CSSOM</strong>. The two combine into the <strong>render tree</strong>, which holds only the visible nodes (an element with <code>display: none</code> is left out). <strong>Layout</strong> (also called reflow) computes each box's size and position. <strong>Paint</strong> draws the boxes into layers. <strong>Composite</strong> lets the GPU assemble the layers on screen. <a class="figref" href="#f3-crp"></a> shows the flow and where JavaScript interferes.
+</p>
+<figure class="diagram" id="f3-crp">
+  <pre class="mermaid">
+flowchart TB
+  H["HTML bytes"] -->|"parse"| D["DOM"]
+  C["CSS bytes"] -->|"parse"| O["CSSOM"]
+  D -->|"combine"| R["Render tree"]
+  O -->|"combine"| R
+  R -->|"sizes and positions"| L["Layout"]
+  L -->|"pixels into layers"| P["Paint"]
+  P -->|"GPU assembles layers"| M["Composite"]
+  J["JavaScript"] -->|"can change"| D
+  J -->|"can change"| O
+  </pre>
+  <figcaption>The critical rendering path from bytes to pixels</figcaption>
+  <p class="credit">Concept: the rendering pipeline as described in MDN's "Critical rendering path" and web.dev's rendering articles. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  Three rules explain most slow first paints. <strong>CSS blocks rendering</strong>: the browser will not paint until it has the CSSOM, because painting without styles would flash unstyled content. <strong>A plain <code>&lt;script src&gt;</code> blocks parsing</strong>: the parser stops, downloads, and runs it, and it also waits for any stylesheet above it, since the script may read styles. <strong><code>async</code> and <code>defer</code> remove the parser block</strong>. A browser also runs a <strong>preload scanner</strong> that looks ahead in the HTML for images, scripts and styles, so resources written in the markup are found early, while ones that only JavaScript or CSS reveals are found late. The script below measures the first paint for three versions of one page.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/critical-path.js"></code></pre>
+<table>
+  <caption>Measured: first contentful paint for the three versions (simulated 400 ms stylesheet and 700 ms script)</caption>
+  <thead><tr><th>Version</th><th>First contentful paint</th><th>What changed</th></tr></thead>
+  <tbody>
+    <tr><td>A. Blocking CSS and synchronous script</td><td>about 730 ms</td><td>The parser waits for the script, and painting waits for the CSS.</td></tr>
+    <tr><td>B. Script deferred</td><td>about 420 ms</td><td>The script no longer blocks, but the CSS still does.</td></tr>
+    <tr><td>C. Critical CSS inlined, rest loaded without blocking</td><td>about 20 ms</td><td>Nothing the first screen needs is waiting on the network.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="s3-timeline">The loading-to-interaction timeline</h3>
+<p>
+  A page visit is a timeline, and each metric marks one moment on it. First the browser spends time on the network: DNS, connection and the server's response, ending at <strong>TTFB</strong>. Then it parses and paints: <strong>FCP</strong> when anything appears, <strong>LCP</strong> when the main content appears. Meanwhile JavaScript runs on the same main thread, and any task longer than 50 ms delays input; the sum of that excess is <strong>Total Blocking Time</strong>. Later the user interacts and <strong>INP</strong> measures the reaction. <strong>CLS</strong> accumulates whenever something moves. <a class="figref" href="#f3-timeline"></a> places them on one axis.
+</p>
+<figure class="diagram" id="f3-timeline">
+  <svg class="fig" viewBox="0 0 600 270" role="img" aria-labelledby="f3-timeline-t">
+    <title id="f3-timeline-t">Timeline from navigation start to interaction, with TTFB, FCP, LCP, long tasks, a layout shift and an interaction</title>
+    <defs>
+      <pattern id="p-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#000" stroke-width="1.4"/></pattern>
+    </defs>
+    <!-- axis: 100 px per second, starting at x=130 -->
+    <line x1="130" y1="236" x2="590" y2="236" stroke="#000" stroke-width="1.5"/>
+    <g font-size="12" text-anchor="middle">
+      <line x1="130" y1="236" x2="130" y2="242" stroke="#000"/><text x="130" y="256">0 s</text>
+      <line x1="230" y1="236" x2="230" y2="242" stroke="#000"/><text x="230" y="256">1 s</text>
+      <line x1="330" y1="236" x2="330" y2="242" stroke="#000"/><text x="330" y="256">2 s</text>
+      <line x1="430" y1="236" x2="430" y2="242" stroke="#000"/><text x="430" y="256">3 s</text>
+      <line x1="530" y1="236" x2="530" y2="242" stroke="#000"/><text x="530" y="256">4 s</text>
+    </g>
+    <g font-size="12" font-weight="bold">
+      <text x="4" y="40">Network</text><text x="4" y="100">Rendering</text><text x="4" y="160">Main thread</text><text x="4" y="212">User</text>
+    </g>
+    <!-- lanes -->
+    <g stroke="#000" stroke-width="0.5" stroke-dasharray="2 3"><line x1="0" y1="62" x2="600" y2="62"/><line x1="0" y1="122" x2="600" y2="122"/><line x1="0" y1="186" x2="600" y2="186"/></g>
+    <!-- network -->
+    <rect x="130" y="24" width="50" height="22" fill="url(#p-hatch)" stroke="#000"/><text x="132" y="18" font-size="10">DNS, connect, TLS</text>
+    <rect x="180" y="24" width="40" height="22" fill="#bbb" stroke="#000"/><text x="184" y="60" font-size="10">server wait</text>
+    <line x1="220" y1="20" x2="220" y2="50" stroke="#000" stroke-width="2"/><text x="224" y="16" font-size="11" font-weight="bold">TTFB</text>
+    <!-- rendering -->
+    <line x1="270" y1="82" x2="270" y2="114" stroke="#000" stroke-width="2"/><text x="274" y="94" font-size="11" font-weight="bold">FCP</text>
+    <line x1="360" y1="82" x2="360" y2="114" stroke="#000" stroke-width="2"/><text x="364" y="94" font-size="11" font-weight="bold">LCP</text>
+    <rect x="330" y="100" width="12" height="14" fill="#000"/><text x="296" y="112" font-size="10">layout shift</text>
+    <!-- main thread -->
+    <rect x="230" y="140" width="80" height="26" fill="#000"/><text x="236" y="157" font-size="10" fill="#fff" style="fill:#fff">long task</text>
+    <rect x="322" y="140" width="46" height="26" fill="#000"/><rect x="380" y="140" width="64" height="26" fill="#000"/>
+    <text x="232" y="180" font-size="10">Total Blocking Time = time over 50 ms in these tasks</text>
+    <!-- user -->
+    <line x1="470" y1="196" x2="470" y2="228" stroke="#000" stroke-width="2"/><text x="438" y="206" font-size="11" font-weight="bold">tap</text>
+    <rect x="470" y="204" width="40" height="14" fill="url(#p-hatch)" stroke="#000"/><text x="516" y="215" font-size="11" font-weight="bold">INP</text>
+  </svg>
+  <figcaption>One page visit on a timeline: the metrics mark moments on it</figcaption>
+  <p class="credit">Concept: the load timeline used in web.dev's Web Vitals and Lighthouse documentation. Redrawn from scratch, with illustrative times, not measured data.</p>
+</figure>
+<p>
+  Read the network lane first: nothing can paint before TTFB, so a slow server delays every later metric. The black blocks on the main-thread lane are long tasks. The tap at 3.8 seconds lands just after one ends, and the hatched bar to its right is the time the user waits, which is what INP records. In a real page the lanes overlap more, and the whole point of optimizing is to shorten the chain on the left and thin out the black blocks.
+</p>
+
+<h3 id="s3-bottlenecks">Where bottlenecks occur</h3>
+<p>
+  Every performance problem lives in one of four places: the <strong>network</strong> (slow server, large downloads, too many round trips), <strong>JavaScript</strong> (download, parse, compile and run time), <strong>rendering</strong> (style, layout, paint, composite) and the <strong>runtime</strong> (long tasks, garbage collection, leaks). The fastest way to waste a week is to optimize the wrong one, so start from the symptom. <a class="figref" href="#f3-bottleneck-map"></a> maps what the user reports to where you should look first.
+</p>
+<figure class="diagram" id="f3-bottleneck-map">
+  <pre class="mermaid">
+flowchart TB
+  S["The page feels slow"] -->|"when?"| Q{"Which moment?"}
+  Q -->|"nothing appears for a while"| N["Network and blocking: TTFB, CSS, scripts"]
+  Q -->|"content appears late"| R["Resource loading: LCP element, images, fonts"]
+  Q -->|"taps respond late"| J["Main-thread JavaScript: long tasks"]
+  Q -->|"scroll or animation stutters"| G["Rendering: layout, paint, animations"]
+  Q -->|"slower the longer it is open"| M["Runtime: memory leaks, listeners"]
+  </pre>
+  <figcaption>From symptom to the area to investigate first</figcaption>
+</figure>
+<p>
+  The map is a starting hypothesis, and measurement confirms or rejects it. A slow-looking page can be a slow server (<a class="secref" href="#sec-url-lifecycle"></a> shows the chain before the first byte), an oversized image, or a click handler that runs for 300 ms. Later topics give a tool for each branch: network waterfalls for the first two, the flame chart for the third, the Rendering panel for the fourth, and heap snapshots for the last.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Walk me through the critical rendering path.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> It is the sequence of steps the browser takes to turn HTML, CSS and JavaScript into pixels: DOM, CSSOM, render tree, layout, paint, composite.</p>
+<ol>
+  <li><strong>Parse HTML into the DOM.</strong> The parser works as bytes arrive, and a preload scanner looks ahead for resources.</li>
+  <li><strong>Parse CSS into the CSSOM.</strong> Stylesheets are render-blocking: no paint until they are ready.</li>
+  <li><strong>Build the render tree</strong> from the DOM and CSSOM, keeping only visible nodes.</li>
+  <li><strong>Layout</strong> computes the size and position of every box.</li>
+  <li><strong>Paint</strong> draws the boxes into layers, and <strong>composite</strong> assembles the layers on the GPU.</li>
+</ol>
+<p><strong>How JavaScript fits.</strong> A synchronous script stops the parser and waits for earlier stylesheets, because it may read styles. <code>async</code> and <code>defer</code> avoid that. Scripts can also change the DOM and CSSOM and trigger new layout and paint.</p>
+<p><strong>Why it matters.</strong> Everything on the critical path delays the first paint, so optimization means shortening it: fewer and smaller critical resources, fewer round trips, inlined critical CSS, deferred scripts. In my measured demo, deferring a script cut first paint from about 730 ms to 420 ms, and inlining critical CSS cut it to about 20 ms.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why does CSS block rendering but not parsing? (Parsing continues, painting waits for the CSSOM.)</li>
+  <li>What does <code>display: none</code> do to the render tree? (The node is excluded, and <code>visibility: hidden</code> keeps it.)</li>
+  <li>What triggers layout again after the first paint? (Changes to size, position or content.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What blocks rendering, and how do you reduce the blocking?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Stylesheets in the head and synchronous scripts block the first paint. Reduce them by shrinking what is critical and loading the rest without blocking.</p>
+<ul>
+  <li><strong>CSS:</strong> render-blocking by design. Inline the small amount of CSS the first screen needs, load the full stylesheet without blocking (a <code>media="print"</code> swap or <code>rel="preload"</code> then apply), and remove unused rules.</li>
+  <li><strong>Scripts:</strong> use <code>defer</code> for your application code (ordered, runs after parsing) and <code>async</code> for independent scripts such as analytics. Put nothing synchronous in the head unless it must run first.</li>
+  <li><strong>Fonts and images:</strong> they do not block rendering, but text can be invisible while a font loads, and an unsized image shifts content. Use <code>font-display</code> and set dimensions.</li>
+  <li><strong>The network:</strong> fewer origins and redirects, a CDN, compression, HTTP/2 or 3.</li>
+</ul>
+<p><strong>Measure it.</strong> In DevTools look for "Eliminate render-blocking resources" in Lighthouse, and for requests that start at the top of the waterfall and end before the first paint. In my demo a 400 ms stylesheet plus a 700 ms script gave a first paint of about 730 ms, and the inline-critical-CSS version painted in about 20 ms.</p>
+<p><strong>Trade-offs.</strong> Inlined CSS cannot be cached separately and must be kept in sync by the build. A strict CSP also needs a nonce or hash for inline styles (see the CSP topic in Chapter 2).</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>When is inlining critical CSS not worth it? (Small sites, or when the stylesheet is already tiny.)</li>
+  <li>Does <code>defer</code> run before or after DOMContentLoaded? (Before.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. A page feels slow. Where do you start?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I ask when it feels slow, because the moment points at the layer, and then I measure instead of guessing.</p>
+<ol>
+  <li><strong>Nothing appears for a while:</strong> look at TTFB, redirects, blocking CSS and scripts. Check the network panel's first rows.</li>
+  <li><strong>Content appears late:</strong> find the LCP element and what delays it: a late-discovered image, a large file, a slow API call, a font.</li>
+  <li><strong>Taps respond late:</strong> record a trace and look for long tasks on the main thread around the interaction.</li>
+  <li><strong>Scrolling or animation stutters:</strong> use the Rendering panel to find layout, paint and non-composited animations.</li>
+  <li><strong>It slows down over time:</strong> compare heap snapshots to find leaks.</li>
+</ol>
+<p><strong>Then confirm with field data.</strong> A single lab run on my fast laptop proves little. I check real-user metrics at the 75th percentile, split by device, to see whether users actually suffer, and which metric is worst.</p>
+<p><strong>Common mistake.</strong> Starting with the framework or micro-optimizations before knowing the bottleneck. A page that waits 1.5 s for the server will not be saved by trimming 20 KB of JavaScript.</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>How do you tell a slow server from a slow client? (TTFB, and server timing headers.)</li>
+  <li>What would you do if lab and field disagree? (Trust field, then reproduce with throttling.)</li>
+  <li>How do you decide what to fix first? (Biggest impact on the worst metric for the most users.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 3.2 -->
+<h2 id="s3-why">Why performance matters</h2>
+<p class="overview">Speed is a product feature with measurable effects on satisfaction, revenue, search visibility and inclusion. This topic gives the evidence, including published case studies, and the cautions you need when you quote them.</p>
+
+<h3>User experience and perception</h3>
+<p>
+  People judge responsiveness in thresholds. Roughly 0.1 seconds feels instant, around one second keeps a train of thought, and past about ten seconds attention is lost. Google's RAIL model turned this into targets: respond to input within 100 ms, produce a frame within 16 ms (60 frames per second), use idle time in chunks of 50 ms, and get content on screen within about a second (the model is older, and the Web Vitals have replaced it as the headline, but the numbers are still a good mental ruler, VERIFY). <a class="figref" href="#f3-perception"></a> sets the thresholds beside what each one means for code.
+</p>
+<figure class="diagram" id="f3-perception">
+  <table class="stack">
+    <thead><tr><th>Delay</th><th>How it feels</th><th>What it means in code</th></tr></thead>
+    <tbody>
+      <tr><td>Under 16 ms</td><td>Smooth motion</td><td>Do all per-frame work, including layout, in about 10 ms</td></tr>
+      <tr><td>Under 100 ms</td><td>Instant response</td><td>Show feedback to a tap within one or two frames</td></tr>
+      <tr><td>100 ms to 1 s</td><td>Noticeable, but flow continues</td><td>Acceptable for a data fetch, show a spinner or skeleton</td></tr>
+      <tr><td>1 s to 10 s</td><td>Attention drifts</td><td>Show progress and keep the page usable</td></tr>
+      <tr><td>Over 10 s</td><td>Users leave</td><td>Needs a different design, such as background work</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Human perception thresholds and their meaning for frontend work</figcaption>
+</figure>
+<p>
+  <strong>Perceived performance</strong> is a design lever on top of the real one. A skeleton screen, a progress indicator, an optimistic update that shows the result before the server confirms, and a page that streams content in pieces all make the same wait feel shorter. They are useful, but they never replace fixing a slow bottleneck. They also cannot hide a frozen main thread, because a frozen page cannot even animate its spinner.
+</p>
+
+<h3 id="s3-business">Business impact and case studies</h3>
+<p>
+  Companies that measured the link between speed and revenue have published results. The strongest evidence comes from <strong>A/B tests</strong>, where one group sees a faster version. <a class="figref" href="#f3-cases"></a> lists well-known cases, each with its source and what kind of evidence it is.
+</p>
+<figure class="diagram" id="f3-cases">
+  <table class="stack">
+    <thead><tr><th>Case</th><th>What changed</th><th>Reported result</th><th>Evidence type</th></tr></thead>
+    <tbody>
+      <tr><td>Vodafone (web.dev case study)</td><td>An optimized landing page, with LCP 31% better in the field</td><td>8% more sales, 15% better lead-to-visit rate, 11% better cart-to-visit rate</td><td>A/B test</td></tr>
+      <tr><td>Rakuten 24 (web.dev case study)</td><td>An optimized landing page against the original</td><td>53.37% more revenue per visitor and 33.13% higher conversion rate. Also, good LCP visits converted better in field data.</td><td>A/B test, plus observational data</td></tr>
+      <tr><td>redBus (web.dev case study)</td><td>Work to improve INP</td><td>About 7% more sales</td><td>Reported by the team, a before-and-after result</td></tr>
+      <tr><td>Pinterest (engineering blog)</td><td>A faster mobile web landing page</td><td>Faster pages reported with a 40% rise in mobile sign-up conversion in an early-2015 experiment</td><td>Experiment, reported by the company</td></tr>
+      <tr><td>Deloitte and Google, "Milliseconds Make Millions"</td><td>A 0.1 second faster mobile site, across many brands</td><td>Retail conversions up 8.4% and order value up 9.2%. Travel conversions up 10.1%.</td><td>Correlational study, not an experiment</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Published case studies linking page speed to business results</figcaption>
+</figure>
+<p>
+  Treat them carefully. They are <strong>self-reported</strong>, they come from companies with something to show, and different businesses have different traffic and customers. A result such as "8% more sales" comes from <em>that</em> site's audience, device mix and funnel. The right use is to justify <em>measuring your own</em> effect: run an A/B test, or segment your field data by LCP bucket, and compare conversion. The script below turns a measured uplift into a rough monthly figure, so that you can compare it with the engineering cost.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/impact-calculator.js"></code></pre>
+<aside class="callout common-mistake">
+  <p>Quoting "100 ms costs 1% of revenue" as a law. Old, frequently repeated figures lack a clear source or method (VERIFY before using one in a presentation). Use your own data, or a primary source such as the case studies above.</p>
+</aside>
+
+<h3>SEO and search visibility</h3>
+<p>
+  Search engines care about speed in two ways. First, <strong>page experience</strong>: Google has said Core Web Vitals are used as a ranking signal, but only as one of many signals, and relevant content wins over a faster, thinner page (VERIFY the current wording of Google's guidance). The data comes from real users through the Chrome User Experience Report. Second, <strong>crawling and rendering</strong>: a crawler fetches HTML first and renders JavaScript later and sometimes with a delay, so content that only exists after a long client-side render may be indexed slowly or incompletely. <a class="figref" href="#f3-seo"></a> shows the path.
+</p>
+<figure class="diagram" id="f3-seo">
+  <pre class="mermaid">
+flowchart TB
+  C["Crawler fetches HTML"] -->|"content in HTML"| I["Indexed quickly"]
+  C -->|"content needs JavaScript"| Q["Queued for rendering"]
+  Q -->|"after the render"| I
+  I -->|"ranked using"| R["Relevance plus page experience"]
+  F["Field data: CrUX"] -->|"feeds"| R
+  </pre>
+  <figcaption>How speed and rendering strategy reach search results</figcaption>
+</figure>
+<p>
+  Practical consequences: put important content, titles and links in the initial HTML (server rendering or static generation, <a class="secref" href="#s3-patterns"></a>), keep pages fast for real mobile users, and verify with Search Console, which reports Core Web Vitals per group of URLs.
+</p>
+
+<h3>Accessibility on low-end devices and slow networks</h3>
+<p>
+  Many users have a mid-range or low-end phone and an unreliable connection, and for them JavaScript is the expensive part: the same script that takes 100 ms to run on a developer laptop can take several times longer on a phone, and parsing and compiling costs scale with bytes. Data can also cost money. So performance is a form of <strong>accessibility</strong>: a heavy page excludes people. Test on the conditions your users have, not on yours. <a class="figref" href="#f3-test-matrix"></a> lists a minimum matrix.
+</p>
+<figure class="diagram" id="f3-test-matrix">
+  <table class="stack">
+    <thead><tr><th>Condition</th><th>What it exposes</th><th>How to test it</th></tr></thead>
+    <tbody>
+      <tr><td>CPU 4 to 6 times slower</td><td>Long tasks, hydration cost, heavy rendering</td><td>DevTools Performance panel, CPU throttling</td></tr>
+      <tr><td>Slow 4G or Fast 3G</td><td>Large bundles, request chains, missing caching</td><td>DevTools Network throttling, WebPageTest profiles</td></tr>
+      <tr><td>Offline or flaky connection</td><td>Missing error states, no cached shell</td><td>DevTools offline mode, a service worker test</td></tr>
+      <tr><td>Data saver on</td><td>Auto-playing video, large images</td><td>The <code>saveData</code> hint, Chrome's data saver setting</td></tr>
+      <tr><td>A real mid-range Android device</td><td>Thermal limits, memory pressure</td><td>USB remote debugging, a device lab</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A minimum test matrix for low-end devices and slow networks</figcaption>
+</figure>
+<p>
+  The matrix is cheap to run and catches issues that fast hardware hides. Use the worst realistic condition for your audience as the benchmark, and keep the budget for bytes small enough that it still loads on it.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Why does frontend performance matter to the business?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Faster pages keep more users and convert more of them, and published experiments show measurable revenue effects.</p>
+<ul>
+  <li><strong>Conversion and revenue:</strong> Vodafone's A/B test linked a 31% better LCP to 8% more sales. Rakuten 24 reported 53.37% more revenue per visitor from an optimized page. redBus reported about 7% more sales after improving INP.</li>
+  <li><strong>Engagement and retention:</strong> slow pages raise bounce rates and lower pages per session, especially on mobile.</li>
+  <li><strong>Search visibility:</strong> Core Web Vitals are one ranking signal, and server-rendered, fast pages are easier to crawl.</li>
+  <li><strong>Cost and reach:</strong> smaller payloads cost less to serve, and lighter pages work for users on slow networks and low-end phones.</li>
+</ul>
+<p><strong>How I would use the evidence.</strong> Case studies are self-reported, so I treat them as a reason to measure my own funnel, not as a promise. I would split field data by LCP or INP bucket and compare conversion, then run an A/B test on the biggest fix and calculate the monthly gain against the engineering cost.</p>
+<p><strong>Caveat.</strong> Correlation is not causation: fast pages may also be simpler or better designed. A controlled experiment settles it.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How would you run a performance A/B test? (Randomize users, ship a faster variant, compare conversion and revenue per visitor.)</li>
+  <li>What if the business says speed is not a priority? (Show the bucketed conversion data and a projected gain.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Does page speed affect SEO?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Yes, modestly and indirectly. Core Web Vitals feed Google's page experience signals, but relevance and content quality matter more, so speed rarely beats a better page.</p>
+<ul>
+  <li><strong>Ranking signal:</strong> Google uses real-user Core Web Vitals from the Chrome User Experience Report. The effect is one signal among many (VERIFY Google's current statement).</li>
+  <li><strong>Crawling and rendering:</strong> crawlers fetch HTML first and render JavaScript later. Content that appears only after client-side rendering can be indexed late or missed, and a slow server can reduce how much of a large site is crawled.</li>
+  <li><strong>User behaviour:</strong> faster pages keep visitors, and satisfied visitors produce the engagement signals search engines like.</li>
+  <li><strong>Mobile first:</strong> the mobile version of a page is the one indexed, so mobile performance counts.</li>
+</ul>
+<p><strong>What I do.</strong> Render important content on the server or at build time, keep metadata and links in the initial HTML, optimize LCP and CLS for mobile, and monitor the Core Web Vitals report in Search Console, which groups URLs by status.</p>
+<p><strong>Trade-off.</strong> Server rendering costs hosting and complexity. For pages that do not need to rank, such as an authenticated dashboard, client-side rendering is fine.</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>Why does Search Console data differ from my Lighthouse score? (Field versus lab.)</li>
+  <li>Does lazy loading hurt SEO? (Not if content is in the DOM and images use native lazy loading.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How would you convince a product manager to invest in performance?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Translate speed into the metric they own: conversion, retention or revenue, with data from our own users.</p>
+<ol>
+  <li><strong>Show the current state:</strong> field metrics at the 75th percentile by device. For example, mobile LCP of 4 s against a 2.5 s target.</li>
+  <li><strong>Connect it to outcomes:</strong> segment sessions by LCP or INP bucket and compare conversion and bounce rate. A visible gap makes the case with our own numbers.</li>
+  <li><strong>Add outside evidence, carefully:</strong> published case studies such as Vodafone, Rakuten 24 and redBus, labelled as other companies' results.</li>
+  <li><strong>Propose a small, measurable bet:</strong> fix the LCP image and render-blocking resources, which are low effort and high impact, behind an A/B test.</li>
+  <li><strong>Estimate value against cost:</strong> use a simple model such as sessions times conversion times order value, with a conservative uplift.</li>
+  <li><strong>Protect the gain:</strong> propose budgets in CI so the work does not erode.</li>
+</ol>
+<p><strong>Framing.</strong> I avoid technical jargon. I say "customers on mid-range phones wait four seconds to see a product" and not "our LCP is poor". I also tie the work to roadmap risk, because a slow site limits every future feature.</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>What if the A/B test shows no effect? (Report it honestly, since speed may not be the bottleneck for that funnel.)</li>
+  <li>How do you pick the first fix? (Biggest impact for the least effort, usually the LCP resource.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 3.3 -->
+<h2 id="s3-monitoring">Performance monitoring</h2>
+<p class="overview">You cannot improve what you do not measure, and you cannot trust one measurement. This topic covers the Core Web Vitals, the supporting metrics, the difference between lab and field data, budgets that stop regressions, and the browser APIs behind all of it.</p>
+
+<h3 id="s3-cwv">Core Web Vitals: LCP, INP and CLS</h3>
+<p>
+  The <strong>Core Web Vitals</strong> are three metrics that Google chose to represent the user's experience of a page, one for each quality in <a class="secref" href="#s3-overview"></a>. <strong>Largest Contentful Paint (LCP)</strong> is the time until the largest image, video poster or block of text in the viewport is drawn. <strong>Interaction to Next Paint (INP)</strong> is the delay between a click, tap or key press and the next frame that shows the result, reported for the slowest interaction of the visit (very rare outliers are ignored on pages with many interactions). <strong>Cumulative Layout Shift (CLS)</strong> adds up how far and how much visible content moves without the user asking, using the worst burst of shifts, and ignores shifts within 500 ms of a user input. A page passes when the <strong>75th percentile</strong> of real visits is in the "good" range for all three. <a class="figref" href="#f3-cwv-thresholds"></a> shows the ranges, and the full table is at the end of the chapter.
+</p>
+<figure class="diagram" id="f3-cwv-thresholds">
+  <svg class="fig" viewBox="0 0 600 210" role="img" aria-labelledby="f3-cwv-t">
+    <title id="f3-cwv-t">Good, needs improvement and poor ranges for LCP, INP and CLS</title>
+    <defs><pattern id="p-hatch2" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#000" stroke-width="1.3"/></pattern></defs>
+    <g font-size="13" font-weight="bold"><text x="4" y="44">LCP</text><text x="4" y="104">INP</text><text x="4" y="164">CLS</text></g>
+    <g font-size="10"><text x="4" y="58">loading</text><text x="4" y="118">responsiveness</text><text x="4" y="178">stability</text></g>
+    <!-- LCP: 0-2.5 s good, 2.5-4 s needs improvement, above 4 s poor. 6 s = 440 px -->
+    <rect x="110" y="26" width="183" height="30" fill="#fff" stroke="#000" stroke-width="1.5"/><rect x="293" y="26" width="110" height="30" fill="url(#p-hatch2)" stroke="#000" stroke-width="1.5"/><rect x="403" y="26" width="147" height="30" fill="#000" stroke="#000" stroke-width="1.5"/>
+    <text x="201" y="46" font-size="12" text-anchor="middle">Good</text><text x="348" y="46" font-size="11" text-anchor="middle" style="fill:#000;paint-order:stroke;stroke:#fff;stroke-width:3px">Needs work</text><text x="476" y="46" font-size="12" text-anchor="middle" style="fill:#fff">Poor</text>
+    <g font-size="11" text-anchor="middle"><text x="110" y="72">0</text><text x="293" y="72">2.5 s</text><text x="403" y="72">4 s</text></g>
+    <!-- INP: 200 ms, 500 ms. 800 ms = 440 px -->
+    <rect x="110" y="86" width="110" height="30" fill="#fff" stroke="#000" stroke-width="1.5"/><rect x="220" y="86" width="165" height="30" fill="url(#p-hatch2)" stroke="#000" stroke-width="1.5"/><rect x="385" y="86" width="165" height="30" fill="#000" stroke="#000" stroke-width="1.5"/>
+    <text x="165" y="106" font-size="12" text-anchor="middle">Good</text><text x="302" y="106" font-size="11" text-anchor="middle" style="fill:#000;paint-order:stroke;stroke:#fff;stroke-width:3px">Needs work</text><text x="467" y="106" font-size="12" text-anchor="middle" style="fill:#fff">Poor</text>
+    <g font-size="11" text-anchor="middle"><text x="110" y="132">0</text><text x="220" y="132">200 ms</text><text x="385" y="132">500 ms</text></g>
+    <!-- CLS: 0.1, 0.25. 0.4 = 440 px -->
+    <rect x="110" y="146" width="110" height="30" fill="#fff" stroke="#000" stroke-width="1.5"/><rect x="220" y="146" width="165" height="30" fill="url(#p-hatch2)" stroke="#000" stroke-width="1.5"/><rect x="385" y="146" width="165" height="30" fill="#000" stroke="#000" stroke-width="1.5"/>
+    <text x="165" y="166" font-size="12" text-anchor="middle">Good</text><text x="302" y="166" font-size="11" text-anchor="middle" style="fill:#000;paint-order:stroke;stroke:#fff;stroke-width:3px">Needs work</text><text x="467" y="166" font-size="12" text-anchor="middle" style="fill:#fff">Poor</text>
+    <g font-size="11" text-anchor="middle"><text x="110" y="192">0</text><text x="220" y="192">0.1</text><text x="385" y="192">0.25</text></g>
+  </svg>
+  <figcaption>Core Web Vitals ranges. A page needs the 75th percentile in "Good" for all three</figcaption>
+  <p class="credit">Concept: the threshold bands published on web.dev's Web Vitals pages. Redrawn from scratch with the published values, no image copied.</p>
+</figure>
+<p>
+  Each metric points at a different fix. A poor LCP is usually a slow server or a late or heavy hero image. A poor INP is almost always too much JavaScript on the main thread. A poor CLS is usually images without dimensions, late-injected content or fonts that swap. <a class="figref" href="#f3-inp-anatomy"></a> splits one interaction into the three parts INP adds together, which tells you where to look.
+</p>
+<figure class="diagram" id="f3-inp-anatomy">
+  <svg class="fig" viewBox="0 0 600 170" role="img" aria-labelledby="f3-inp-t">
+    <title id="f3-inp-t">One interaction split into input delay, processing time and presentation delay</title>
+    <defs><pattern id="p-hatch3" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#000" stroke-width="1.3"/></pattern></defs>
+    <line x1="50" y1="30" x2="50" y2="100" stroke="#000" stroke-width="2"/><text x="50" y="22" font-size="11" font-weight="bold" text-anchor="middle">tap</text>
+    <line x1="510" y1="30" x2="510" y2="100" stroke="#000" stroke-width="2"/><text x="510" y="22" font-size="11" font-weight="bold" text-anchor="middle">next frame shown</text>
+    <rect x="50" y="48" width="120" height="34" fill="url(#p-hatch3)" stroke="#000" stroke-width="1.5"/>
+    <rect x="170" y="48" width="220" height="34" fill="#999" stroke="#000" stroke-width="1.5"/>
+    <rect x="390" y="48" width="120" height="34" fill="#fff" stroke="#000" stroke-width="1.5"/>
+    <g font-size="12" font-weight="bold" text-anchor="middle"><text x="110" y="70" style="paint-order:stroke;stroke:#fff;stroke-width:3px">Input delay</text><text x="280" y="70" style="paint-order:stroke;stroke:#fff;stroke-width:3px">Processing time</text><text x="450" y="70">Presentation delay</text></g>
+    <g font-size="10.5" text-anchor="middle"><text x="110" y="116">main thread busy</text><text x="110" y="129">with another task</text><text x="280" y="116">your event handlers run</text><text x="450" y="116">style, layout, paint,</text><text x="450" y="129">then the frame is shown</text></g>
+    <line x1="50" y1="146" x2="510" y2="146" stroke="#000" stroke-width="1.5"/><line x1="50" y1="140" x2="50" y2="152" stroke="#000" stroke-width="1.5"/><line x1="510" y1="140" x2="510" y2="152" stroke="#000" stroke-width="1.5"/>
+    <text x="280" y="164" font-size="11.5" text-anchor="middle" font-weight="bold">INP records the whole span, for the slowest interaction of the visit</text>
+  </svg>
+  <figcaption>The three parts of an interaction that INP adds together</figcaption>
+  <p class="credit">Concept: the INP breakdown shown in web.dev's "Interaction to Next Paint" article. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The hatched part is time spent waiting, often because a long task such as a hydration or a timer was already running. The gray part is your code. The white part is the browser's own work and grows with a big DOM. <strong>First Input Delay (FID)</strong>, the metric INP replaced on 12 March 2024, measured only the first part, and only for the first interaction, so a page could pass FID and still feel slow. Older articles and tools still mention FID, so know it is legacy: Chrome stopped guaranteeing it in its tools after September 2024. The script in <a class="secref" href="#s3-observer"></a> measures all of these in a real browser.
+</p>
+
+<h3>Other metrics: TTFB, FCP, TTI, TBT and Speed Index</h3>
+<p>
+  The Core Web Vitals are the summary. These metrics explain <em>why</em> one of them is bad. <strong>TTFB</strong> splits the network and server share from the rest of LCP. <strong>FCP</strong> says when anything first appears, so a gap between FCP and LCP means the main content is slow to arrive. <strong>Total Blocking Time (TBT)</strong> is a lab metric: the sum of every long task's time above 50 ms between FCP and the time the page is interactive. It correlates with INP and is easy to test in CI. <strong>Time to Interactive (TTI)</strong> was Lighthouse's old "is it usable yet" marker, and is now deprecated and no longer in the score. <strong>Speed Index</strong> scores how quickly the visible area fills in. <a class="figref" href="#f3-metrics-map"></a> compares them.
+</p>
+<figure class="diagram" id="f3-metrics-map">
+  <table class="stack">
+    <thead><tr><th>Metric</th><th>What it tells you</th><th>Where it is measured</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>TTFB</td><td>Server and network responsiveness before any HTML</td><td>Lab and field</td><td>Diagnostic</td></tr>
+      <tr><td>FCP</td><td>When anything first appears</td><td>Lab and field</td><td>Diagnostic</td></tr>
+      <tr><td>LCP</td><td>When the main content appears</td><td>Lab and field</td><td><strong>Core Web Vital</strong></td></tr>
+      <tr><td>INP</td><td>Responsiveness across the whole visit</td><td>Field (lab needs scripted interactions)</td><td><strong>Core Web Vital</strong></td></tr>
+      <tr><td>CLS</td><td>Visual stability</td><td>Lab and field</td><td><strong>Core Web Vital</strong></td></tr>
+      <tr><td>TBT</td><td>Main-thread blocking during load, a proxy for responsiveness</td><td>Lab only</td><td>Lighthouse metric</td></tr>
+      <tr><td>Speed Index</td><td>How fast the screen visibly fills</td><td>Lab only</td><td>Lighthouse metric</td></tr>
+      <tr><td>TTI</td><td>When the page was reliably interactive</td><td>Lab only</td><td>Deprecated</td></tr>
+      <tr><td>FID</td><td>Delay before the first input is handled</td><td>Field</td><td>Legacy, replaced by INP in March 2024</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Web performance metrics: what each measures, where, and whether it is current</figcaption>
+</figure>
+<p>
+  A useful reading order when a page is slow: TTFB first (is the server the problem?), then FCP against LCP (is the main content late?), then TBT or INP (is JavaScript in the way?), then CLS. The thresholds for each are in the metrics table at the end of the chapter.
+</p>
+
+<h3 id="s3-lab-field">Lab data versus field data, RUM versus synthetic</h3>
+<p>
+  <strong>Lab data</strong> comes from a controlled run: a fixed device, network and cache state. It is repeatable and great for debugging and for catching regressions before release, but it measures one configuration. <strong>Field data</strong> comes from real users, across every device and network, and is the truth about experience, but it is noisy and tells you less about <em>why</em>. Field data comes in two forms: the <strong>Chrome User Experience Report (CrUX)</strong>, a public dataset of Chrome users over a rolling 28 days, and <strong>real user monitoring (RUM)</strong>, which you collect yourself. <strong>Synthetic monitoring</strong> is lab testing on a schedule, from fixed locations. <a class="figref" href="#f3-lab-field"></a> compares them.
+</p>
+<figure class="diagram" id="f3-lab-field">
+  <table class="stack">
+    <thead><tr><th></th><th>Lab and synthetic</th><th>Field: CrUX and RUM</th></tr></thead>
+    <tbody>
+      <tr><td>Source</td><td>A test run by a tool</td><td>Real visits by real users</td></tr>
+      <tr><td>Conditions</td><td>Fixed and repeatable</td><td>Every device, network and location</td></tr>
+      <tr><td>Best for</td><td>Debugging, CI gates, before-and-after tests</td><td>Knowing whether users actually suffer</td></tr>
+      <tr><td>INP and real interactions</td><td>Only scripted ones</td><td>Every real interaction</td></tr>
+      <tr><td>Weakness</td><td>May not match your users at all</td><td>Noisy, delayed, little detail on the cause</td></tr>
+      <tr><td>Used for ranking</td><td>No</td><td>Yes, CrUX data</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Lab and synthetic data compared with field data</figcaption>
+</figure>
+<p>
+  This is why a page can score 95 in Lighthouse and still fail Core Web Vitals: your laptop and a mid-range phone on a train are different experiments. Use both: field data decides <em>what</em> to fix and whether it worked, lab data finds <em>why</em> and stops regressions. <a class="figref" href="#f3-monitoring-loop"></a> shows the loop.
+</p>
+<figure class="diagram" id="f3-monitoring-loop">
+  <pre class="mermaid">
+flowchart TB
+  U["Real users"] -->|"beacons"| R["RUM: p75 per page and device"]
+  S["Scheduled synthetic tests"] -->|"results"| D["Dashboard and alerts"]
+  R -->|"field truth"| D
+  D -->|"regression found"| L["Reproduce in the lab"]
+  L -->|"profile and fix"| P["Ship behind a budget"]
+  P -->|"measure again"| R
+  </pre>
+  <figcaption>The monitoring loop: field data finds the problem, the lab explains it</figcaption>
+</figure>
+<p>
+  Field metrics are judged at the <strong>75th percentile</strong>, not the average, because averages hide the slow tail that real users feel. The first script shows how the average, median, p75 and p95 differ for the same set of visits. The second is a tiny RUM server that receives beacons and reports p75 per device, and it shows why mobile and desktop must be assessed separately.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/p75-thresholds.js"></code></pre>
+<pre><code class="language-javascript" data-src="03-performance/rum-collector.js"></code></pre>
+
+<h3 id="s3-budgets">Performance budgets</h3>
+<p>
+  A <strong>performance budget</strong> is a limit that the build must respect, so speed does not decay a little with each pull request. Budgets come in four kinds: <strong>quantity</strong> (total JavaScript in gzip KB, number of requests), <strong>timing</strong> (a Lighthouse TBT limit), <strong>rule-based</strong> (no image over a size, a score of 90) and <strong>field</strong> (alert when the p75 LCP rises). Angular supports size budgets in <code>angular.json</code>, and tools such as Lighthouse CI, <code>size-limit</code> and bundler plugins do the same elsewhere (VERIFY current defaults and option names). <a class="figref" href="#f3-budget-gate"></a> shows where the checks sit.
+</p>
+<figure class="diagram" id="f3-budget-gate">
+  <pre class="mermaid">
+flowchart TB
+  PR["Pull request"] -->|"build"| B["Bundle size check"]
+  B -->|"over budget"| X["Fail: explain what grew"]
+  B -->|"within budget"| LH["Lighthouse CI on a preview"]
+  LH -->|"assertion fails"| X
+  LH -->|"passes"| M["Merge and deploy"]
+  M -->|"then"| F["Field alerts on p75"]
+  </pre>
+  <figcaption>Budget checks in a delivery pipeline, from pull request to production</figcaption>
+</figure>
+<p>
+  Choose limits from your own data. A reasonable starting point is today's value, minus a small margin, so the budget is a ratchet that only goes down. Make a failure actionable: print which bundle grew and by how much. The script below fails a build when gzip size passes a limit, and the config sets Lighthouse CI assertions for LCP, CLS, TBT and script size.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/bundle-budget.js"></code></pre>
+<pre><code class="language-json" data-src="03-performance/lighthouserc.json"></code></pre>
+<pre><code class="language-json">// Angular: angular.json, under the production build configuration (VERIFY the defaults for your CLI version)
+"budgets": [
+  { "type": "initial", "maximumWarning": "500kB", "maximumError": "1MB" },
+  { "type": "anyComponentStyle", "maximumWarning": "4kB", "maximumError": "8kB" }
+]</code></pre>
+
+<h3 id="s3-observer">PerformanceObserver and the Navigation and Resource Timing APIs</h3>
+<p>
+  The browser records performance data and exposes it in the <strong>Performance Timeline</strong>. You read it in two ways. <code>performance.getEntriesByType('navigation' | 'resource' | 'paint')</code> returns what has happened already. A <strong><code>PerformanceObserver</code></strong> subscribes to entries as they are created, and with <code>buffered: true</code> it also receives the ones that happened before it started. <a class="figref" href="#f3-timeline-api"></a> lists the entry types you will use most.
+</p>
+<figure class="diagram" id="f3-timeline-api">
+  <table class="stack">
+    <thead><tr><th>Entry type</th><th>Gives you</th><th>Use it for</th></tr></thead>
+    <tbody>
+      <tr><td><code>navigation</code></td><td>Timestamps for DNS, connect, request, response, DOM events</td><td>TTFB, page load phases</td></tr>
+      <tr><td><code>resource</code></td><td>The same timings for every file, with size and initiator</td><td>Waterfalls, finding slow or late requests</td></tr>
+      <tr><td><code>paint</code></td><td>First paint and first contentful paint</td><td>FCP</td></tr>
+      <tr><td><code>largest-contentful-paint</code></td><td>Each LCP candidate, with the element</td><td>LCP and what the LCP element is</td></tr>
+      <tr><td><code>layout-shift</code></td><td>Each shift, its value and the nodes that moved</td><td>CLS and who caused it</td></tr>
+      <tr><td><code>longtask</code>, <code>long-animation-frame</code></td><td>Tasks or frames over a threshold, with attribution in the newer type</td><td>TBT, INP causes (the newer type is Chromium only, VERIFY)</td></tr>
+      <tr><td><code>event</code></td><td>Duration of each input event</td><td>INP</td></tr>
+      <tr><td><code>mark</code>, <code>measure</code></td><td>Your own named timings</td><td>User Timing: label app phases, they also show in DevTools traces</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The Performance Timeline entry types behind the metrics</figcaption>
+</figure>
+<p>
+  Cross-origin resources only expose detailed timing if the server sends <code>Timing-Allow-Origin</code> (see the headers reference in <a class="secref" href="#sec-resp-headers"></a>). The script below loads a page that has a slow hero image, a late banner and a blocking click handler, and uses observers to read LCP, CLS, long tasks and the worst interaction. Writing your own observer is a good way to understand the metrics, but for production use the <code>web-vitals</code> library in the next subtopic, which handles the edge cases.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/observe-vitals.js"></code></pre>
+<pre><code class="language-javascript">// User Timing: label your own phases. They appear in the DevTools Performance panel under "Timings".
+performance.mark('search:start');
+const results = await fetchResults(query);
+renderResults(results);
+performance.mark('search:end');
+performance.measure('search', 'search:start', 'search:end');
+console.log(performance.getEntriesByName('search')[0].duration);</code></pre>
+
+<h3 id="s3-webvitals">The web-vitals library</h3>
+<p>
+  The <code>web-vitals</code> library is the supported way to measure the Core Web Vitals in the field. It wraps the observers and applies the rules Chrome itself uses: it waits for the final value, handles pages restored from the back and forward cache, and ignores hidden tabs. Each <code>onLCP</code>, <code>onINP</code>, <code>onCLS</code> and <code>onTTFB</code> call takes a callback. The <strong>attribution build</strong> adds the cause, such as the LCP element or the interaction target, which turns a number into something you can act on. <a class="figref" href="#f3-rum-sequence"></a> shows the flow to a collector.
+</p>
+<figure class="diagram" id="f3-rum-sequence">
+  <pre class="mermaid">
+sequenceDiagram
+  participant P as Page
+  participant W as web-vitals library
+  participant C as Collector endpoint
+  participant D as Dashboard
+  P->>W: Register onLCP, onINP, onCLS
+  W->>W: Observe, then wait for the final value
+  W->>C: sendBeacon with name, value, cause and page
+  C->>D: Store beacons, compute p75 per device
+  D-->>P: Alert the team when p75 turns poor
+  </pre>
+  <figcaption>From page to dashboard: collecting Core Web Vitals from real users</figcaption>
+</figure>
+<p>
+  Three practical rules. Use <code>navigator.sendBeacon</code> (or <code>fetch</code> with <code>keepalive</code>), because the final value is often known as the page is being closed. Send the metric <code>id</code> so the server can discard duplicates. Record the page and device class, because a p75 across all pages and devices is hard to act on. The library reports one value per page load, so in a single-page app route changes are not new page loads, and soft navigations need separate handling (VERIFY the current support).
+</p>
+<pre><code class="language-javascript" data-src="03-performance/web-vitals-client.js"></code></pre>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What are the Core Web Vitals, and what replaced FID?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Three user-centred metrics: LCP for loading, INP for responsiveness, CLS for visual stability. INP replaced First Input Delay on 12 March 2024.</p>
+<ul>
+  <li><strong>LCP:</strong> when the largest image or text block in the viewport is drawn. Good is 2.5 s or less.</li>
+  <li><strong>INP:</strong> the delay from a click, tap or key press to the next painted frame, for the slowest interaction of the visit. Good is 200 ms or less.</li>
+  <li><strong>CLS:</strong> the amount of unexpected movement, from the worst burst of shifts. Good is 0.1 or less.</li>
+  <li><strong>How they are judged:</strong> at the 75th percentile of real visits, separately for mobile and desktop. All three must be good to pass.</li>
+</ul>
+<p><strong>Why INP replaced FID.</strong> FID measured only the input delay of the <em>first</em> interaction, and ignored the time to run handlers and to paint. Many pages passed FID and still felt slow later. INP covers the whole interaction, for the whole visit, so it reflects what users feel. Older material still mentions FID, so I treat it as legacy.</p>
+<p><strong>What I add.</strong> Each metric has a typical cause: a slow server or late hero image for LCP, main-thread JavaScript for INP, undimensioned media and late content for CLS. That tells me where to look.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is TTFB a Core Web Vital? (No, it is a diagnostic.)</li>
+  <li>How does a click that runs for 300 ms show up? (As a long processing time, so poor INP.)</li>
+  <li>Why mobile and desktop separately? (Different CPUs and networks.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Lighthouse says 95 but Search Console says poor. Why?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> They measure different things. Lighthouse is one lab run on a simulated device. Search Console uses field data from real Chrome users over 28 days, at the 75th percentile.</p>
+<ul>
+  <li><strong>Different devices and networks:</strong> real users include slow phones and poor connections. A lab run uses a fixed profile.</li>
+  <li><strong>Interactions:</strong> INP needs real interactions. A load-only Lighthouse run never clicks anything, so it can miss a bad INP entirely. Lighthouse reports TBT as a proxy.</li>
+  <li><strong>Pages and states:</strong> logged-in pages, personalized content, cookie banners, A/B variants and ads are rarely in a lab run.</li>
+  <li><strong>Time:</strong> CrUX is a 28-day rolling window, so a fix shows up only gradually.</li>
+  <li><strong>Percentile:</strong> a few good runs do not offset a slow quarter of visits.</li>
+</ul>
+<p><strong>What I do.</strong> Treat field data as the truth and the lab as a microscope. Look at PageSpeed Insights, which shows both, find the worst metric and device in the field, reproduce it with CPU and network throttling, fix it, and then watch the field p75 move. I also add RUM so I do not depend on a 28-day delay.</p>
+<p><strong>Common mistake.</strong> Optimizing for the Lighthouse score. It is a weighted summary of lab metrics, so a high score can coexist with a poor experience.</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>What is the weight of each metric in the Lighthouse score? (TBT and LCP are the largest.)</li>
+  <li>When is the lab more useful than the field? (Debugging and CI regression checks.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How would you set up performance monitoring and budgets for a team?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Field data for truth, lab checks in CI as a guard, and budgets so regressions fail the build.</p>
+<ol>
+  <li><strong>Collect real-user data.</strong> Add the <code>web-vitals</code> library, send beacons with metric, value, page and device, and report p75 per page template and device class.</li>
+  <li><strong>Use CrUX and Search Console</strong> as an external check, especially for URL groups.</li>
+  <li><strong>Add synthetic tests</strong> on key journeys on a schedule, from the regions that matter, on throttled mobile settings.</li>
+  <li><strong>Set budgets</strong> from the current state: gzip size per bundle, Lighthouse CI assertions on LCP, CLS and TBT, and a limit on third-party weight.</li>
+  <li><strong>Gate pull requests</strong> with a bundle-size check and Lighthouse CI on a preview. Print what grew.</li>
+  <li><strong>Alert on field regressions</strong> and review a weekly dashboard with the product owners.</li>
+</ol>
+<p><strong>Making it stick.</strong> A budget nobody can explain is ignored. I give each budget an owner and a documented process for raising it, so increases are deliberate. I also avoid alert fatigue: alert on p75 trends over days, not single runs, which are noisy.</p>
+<p><strong>Trade-offs.</strong> Lab gates on shared CI hardware are noisy, so use several runs and generous thresholds. RUM adds a small payload and has privacy implications, so do not send personal data, and respect consent rules (see Chapter 2).</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>How do you avoid flaky Lighthouse CI results? (Several runs, median, a stable runner.)</li>
+  <li>What would you track for a single-page app? (Route-level timings with User Timing.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. What makes up INP, and how do you improve a poor one?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> INP adds three parts of one interaction: input delay, processing time and presentation delay. I find which part dominates and attack it.</p>
+<ul>
+  <li><strong>Input delay:</strong> the main thread was busy when the user tapped. Fix by breaking long tasks, deferring non-critical startup work and third-party scripts, and reducing hydration cost.</li>
+  <li><strong>Processing time:</strong> your event handlers. Do less in the handler, show feedback first, then defer the rest (<code>scheduler.yield()</code>, <code>setTimeout</code>, <code>startTransition</code> in React) and move heavy computation to a worker.</li>
+  <li><strong>Presentation delay:</strong> style, layout and paint after the handler. Reduce DOM size, avoid forced layout, use <code>content-visibility</code>, and virtualize long lists.</li>
+</ul>
+<p><strong>How I find it.</strong> In the field, the web-vitals attribution build names the slow interaction target and splits the three parts. In the lab, I record a trace in the DevTools Performance panel, perform the interaction, and read the Interactions track to see which part is wide.</p>
+<p><strong>Typical fixes by framework.</strong> React: memoize expensive renders, <code>useDeferredValue</code> for search input, avoid state updates that re-render large trees. Angular: <code>OnPush</code> change detection, signals, and running third-party code outside the zone (VERIFY for your version).</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>Does scrolling count for INP? (No: clicks, taps and key presses do.)</li>
+  <li>Why is the first interaction often the worst? (Hydration or startup work is still running.)</li>
+  <li>What is TBT's relation to INP? (A lab proxy, not the same measurement.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 3.4 -->
+<h2 id="s3-tools">Performance tools</h2>
+<p class="overview">Tools turn "it feels slow" into a specific request, function or file. This topic covers the main tools, when to reach for each, and how to read the two charts you will look at most: the network waterfall and the flame chart.</p>
+
+<h3 id="s3-lighthouse">Lighthouse and PageSpeed Insights</h3>
+<p>
+  <strong>Lighthouse</strong> is an automated auditor. It loads a page in a controlled environment, with throttled CPU and network, and reports a Performance score from 0 to 100, plus opportunities (fixes that would save time) and diagnostics. You can run it in DevTools, from the command line, from Node, or in CI as Lighthouse CI. <strong>PageSpeed Insights (PSI)</strong> runs Lighthouse on Google's servers and <em>adds field data</em> from CrUX for the same URL and origin, so one report shows both. <a class="figref" href="#f3-psi"></a> shows how the two relate.
+</p>
+<figure class="diagram" id="f3-psi">
+  <pre class="mermaid">
+flowchart TB
+  U["You enter a URL"] -->|"PageSpeed Insights"| L["Lab: Lighthouse run"]
+  U -->|"same request"| F["Field: CrUX, 28 days"]
+  L -->|"scores and audits"| R["One report"]
+  F -->|"p75 of real users"| R
+  R -->|"read field first"| A["What to fix"]
+  </pre>
+  <figcaption>PageSpeed Insights combines a lab run with field data</figcaption>
+</figure>
+<p>
+  The score is a weighted average of five lab metrics (at the time of writing: Total Blocking Time 30%, LCP 25%, CLS 25%, First Contentful Paint 10%, Speed Index 10%, and the weights have changed between Lighthouse versions, so VERIFY the current ones). Its main use is to track one page over time and to catch regressions, not to compete for a number. Read the <em>metrics and audits</em>, not only the score, and run it several times, because results vary.
+</p>
+<pre><code class="language-bash"># Run Lighthouse from the command line (needs Node and Chrome). Output: an HTML report.
+npx lighthouse https://example.com --preset=perf --output html --output-path ./report.html
+# Mobile is the default. Add --preset=desktop to test the desktop profile.</code></pre>
+
+<h3 id="s3-devtools">Chrome DevTools: Performance, Network and Coverage</h3>
+<p>
+  DevTools is where you find the cause. The <strong>Performance</strong> panel records a trace of everything the browser did, and shows the main thread as a flame chart, with tracks for network, frames, layout shifts, interactions and your own User Timing marks. The <strong>Network</strong> panel shows every request as a waterfall, with size, priority, initiator and timing. The <strong>Coverage</strong> panel shows how many bytes of each JavaScript and CSS file were actually used. The <strong>Rendering</strong> tab can flash paint areas and outline layout shifts, and the <strong>Memory</strong> panel takes heap snapshots. <a class="figref" href="#f3-devtools-map"></a> says which one to open for which symptom.
+</p>
+<figure class="diagram" id="f3-devtools-map">
+  <pre class="mermaid">
+flowchart TB
+  S["Symptom"] -->|"slow first load"| N["Network panel: waterfall, priority"]
+  S -->|"large bundles"| C["Coverage panel: unused bytes"]
+  S -->|"laggy click or long task"| P["Performance panel: flame chart"]
+  S -->|"content jumps"| R["Rendering tab: layout shift regions"]
+  S -->|"stutter while scrolling"| F["Performance: frames, paint flashing"]
+  S -->|"slower over time"| M["Memory panel: heap snapshots"]
+  </pre>
+  <figcaption>Which DevTools panel to open for which symptom</figcaption>
+</figure>
+<p>
+  A reliable recipe for a slow interaction: open the Performance panel, set CPU throttling to 4x slowdown so the problem is visible, click Record, perform the action, stop. Then find the interaction in the Interactions track, read its three parts (input delay, processing, presentation), and click the long task in the Main track to see which function is wide. Always test with <em>Disable cache</em> on and off, since a warm cache hides first-visit problems, and in a clean window with extensions disabled, because extensions add their own tasks.
+</p>
+
+<h3>WebPageTest and CrUX</h3>
+<p>
+  <strong>WebPageTest</strong> runs a test from a chosen location on a real or emulated device and network, and shows a filmstrip of the page rendering, a detailed waterfall, and the Core Web Vitals. It is the best place to answer "what does this look like on a mid-range Android phone in another country?", and to compare two versions side by side. <strong>CrUX</strong>, the Chrome User Experience Report, is a public dataset of real-user Core Web Vitals for millions of sites, available in PageSpeed Insights, a dashboard, an API and BigQuery (VERIFY current product names and limits). It only includes sites with enough traffic, and only Chrome users who opted in. <a class="figref" href="#f3-tool-choice"></a> matches questions to tools.
+</p>
+<figure class="diagram" id="f3-tool-choice">
+  <table class="stack">
+    <thead><tr><th>Question</th><th>Best tool</th></tr></thead>
+    <tbody>
+      <tr><td>Are real users happy with this page?</td><td>CrUX, PageSpeed Insights field data, Search Console, your own RUM</td></tr>
+      <tr><td>What does it look like on a real phone in another country?</td><td>WebPageTest</td></tr>
+      <tr><td>Which request or function is slow?</td><td>DevTools Network and Performance panels</td></tr>
+      <tr><td>Why is the bundle so big?</td><td>A bundle analyzer, and the Coverage panel</td></tr>
+      <tr><td>Did this pull request make it slower?</td><td>Lighthouse CI, bundle budget checks</td></tr>
+      <tr><td>Is it getting better or worse over time?</td><td>RUM dashboards, scheduled synthetic tests</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Matching the question to the tool</figcaption>
+</figure>
+<p>
+  No single tool is enough. A typical investigation starts with field data to find the worst page and metric, moves to WebPageTest or Lighthouse to reproduce it on a slow profile, and ends in DevTools to find the exact cause.
+</p>
+
+<h3>Bundle analyzers</h3>
+<p>
+  A <strong>bundle analyzer</strong> draws your build output as a <strong>treemap</strong>, with one rectangle per module sized by its bytes, so large dependencies are obvious. <code>webpack-bundle-analyzer</code> reads webpack's stats file. <code>source-map-explorer</code> reads the source maps of any build. Vite and Rollup have <code>rollup-plugin-visualizer</code>. Angular's CLI can emit a stats file with <code>ng build --stats-json</code>, which you open in an analyzer (VERIFY the command and tool for your builder). What you hunt for: the same library twice in two versions, a utility library imported whole, locale data you do not use, heavy editors or charts in the first-load bundle, and large polyfills. <a class="figref" href="#f3-analyzer-loop"></a> is the loop.
+</p>
+<figure class="diagram" id="f3-analyzer-loop">
+  <pre class="mermaid">
+flowchart TB
+  B["Production build with source maps"] -->|"emit stats"| A["Analyzer treemap"]
+  A -->|"find large or duplicate modules"| D["Decide the fix"]
+  D -->|"split, replace, remove"| C["Change the code"]
+  C -->|"rebuild"| B
+  A -->|"record the numbers"| G["Update the budget"]
+  </pre>
+  <figcaption>The bundle analysis loop: measure, find, fix, measure again</figcaption>
+</figure>
+<p>
+  The typical wins are replacing a heavy library with a smaller one or a native API (a date library for <code>Intl.DateTimeFormat</code>, a large utility library for a few functions), importing by name from an ES module build, and moving rarely used features into lazy chunks (<a class="secref" href="#s3-splitting"></a>).
+</p>
+<pre><code class="language-bash"># webpack: write stats, then open the treemap
+npx webpack --profile --json > stats.json
+npx webpack-bundle-analyzer stats.json
+
+# any build that emits source maps
+npx source-map-explorer "dist/**/*.js"
+
+# Angular CLI: emit a stats file (VERIFY the exact output and tool for your builder)
+ng build --stats-json</code></pre>
+
+<h3 id="s3-waterfall">Reading a network waterfall</h3>
+<p>
+  A <strong>waterfall</strong> draws each request as a horizontal bar on a shared time axis. Each bar has parts: <em>queueing</em> (the browser has not started yet, often because of connection limits or priority), <em>connection setup</em> (DNS, TCP, TLS, which only the first request to an origin pays), <em>waiting</em> (the server is working, the TTFB of that request) and <em>download</em>. <a class="figref" href="#f3-waterfall"></a> shows a typical page, drawn from the same shape the demo script prints.
+</p>
+<figure class="diagram" id="f3-waterfall">
+  <svg class="fig" viewBox="0 0 600 262" role="img" aria-labelledby="f3-wf-t">
+    <title id="f3-wf-t">A request waterfall for a page with HTML, CSS, JavaScript, a hero image, a font and an API call</title>
+    <defs><pattern id="p-wf" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#000" stroke-width="1.2"/></pattern></defs>
+    <!-- x(t) = 120 + 0.47 t  (t in ms) -->
+    <g font-size="10.5" text-anchor="middle"><text x="120" y="14">0</text><text x="214" y="14">200 ms</text><text x="308" y="14">400</text><text x="402" y="14">600</text><text x="496" y="14">800</text><text x="590" y="14">1000</text></g>
+    <g stroke="#999" stroke-width="0.5"><line x1="214" y1="20" x2="214" y2="200"/><line x1="308" y1="20" x2="308" y2="200"/><line x1="402" y1="20" x2="402" y2="200"/><line x1="496" y1="20" x2="496" y2="200"/><line x1="590" y1="20" x2="590" y2="200"/></g>
+    <g font-size="11.5" font-weight="bold"><text x="4" y="40">index.html</text><text x="4" y="68">app.css</text><text x="4" y="96">app.js</text><text x="4" y="124">hero.jpg</text><text x="4" y="152">font.woff2</text><text x="4" y="180">/api/items</text></g>
+    <!-- index.html: connect 0-120, wait 120-280, download 280-300 -->
+    <rect x="120" y="29" width="56" height="14" fill="url(#p-wf)" stroke="#000"/><rect x="176" y="29" width="75" height="14" fill="#bbb" stroke="#000"/><rect x="251" y="29" width="10" height="14" fill="#000"/>
+    <!-- app.css: wait 305-405, download 405-430 -->
+    <rect x="263" y="57" width="47" height="14" fill="#bbb" stroke="#000"/><rect x="310" y="57" width="12" height="14" fill="#000"/><text x="330" y="68" font-size="10">blocks the first paint</text>
+    <!-- app.js: wait 305-440, download 440-520 -->
+    <rect x="263" y="85" width="64" height="14" fill="#bbb" stroke="#000"/><rect x="327" y="85" width="38" height="14" fill="#000"/>
+    <!-- hero.jpg: wait 310-400, download 400-640 -->
+    <rect x="266" y="113" width="42" height="14" fill="#bbb" stroke="#000"/><rect x="308" y="113" width="113" height="14" fill="#000"/><text x="428" y="124" font-size="10">the LCP element</text>
+    <!-- font: found after CSS: wait 435-520, download 520-560 -->
+    <rect x="324" y="141" width="40" height="14" fill="#bbb" stroke="#000"/><rect x="364" y="141" width="19" height="14" fill="#000"/><text x="390" y="152" font-size="10">found only after the CSS arrives</text>
+    <!-- api: starts after js runs: wait 525-700, download 700-720 -->
+    <rect x="367" y="169" width="82" height="14" fill="#bbb" stroke="#000"/><rect x="449" y="169" width="9" height="14" fill="#000"/><text x="465" y="180" font-size="10">waits for the script to run</text>
+    <!-- milestones -->
+    <line x1="341" y1="20" x2="341" y2="196" stroke="#000" stroke-width="1.5" stroke-dasharray="5 3"/><text x="345" y="196" font-size="10.5" font-weight="bold">FCP</text>
+    <line x1="426" y1="20" x2="426" y2="196" stroke="#000" stroke-width="1.5" stroke-dasharray="5 3"/><text x="430" y="196" font-size="10.5" font-weight="bold">LCP</text>
+    <!-- legend -->
+    <g font-size="10.5"><rect x="120" y="222" width="22" height="12" fill="url(#p-wf)" stroke="#000"/><text x="147" y="232">DNS, connect, TLS</text>
+    <rect x="258" y="222" width="22" height="12" fill="#bbb" stroke="#000"/><text x="285" y="232">waiting for the server</text>
+    <rect x="410" y="222" width="22" height="12" fill="#000"/><text x="437" y="232">downloading</text></g>
+    <text x="120" y="254" font-size="10.5">Illustrative timings. Read the left edge of each bar: it shows when the browser first learned about the file.</text>
+  </svg>
+  <figcaption>A network waterfall: when each request starts, waits and downloads</figcaption>
+  <p class="credit">Concept: the waterfall view in Chrome DevTools and WebPageTest. Redrawn from scratch with illustrative timings, no screenshot used.</p>
+</figure>
+<p>
+  What to look for. <strong>A long first bar</strong>: a slow server or a long connection chain. <strong>A staircase</strong>: each file starts only when the previous one finishes, as with the font and the API call above, which means a dependency chain you can break with preload or by requesting data earlier. <strong>A late start for an important file</strong>: it was discovered late, so move it into the HTML or hint it. <strong>Many short bars queued behind each other</strong>: a connection limit, fixed by HTTP/2 or fewer files. <strong>A wide black bar</strong>: a large file, so compress or resize it. <strong>Gaps with no activity</strong>: the main thread was busy, so check the Performance panel. The script prints the same view as text for any URL, using the Resource Timing API.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/text-waterfall.js"></code></pre>
+
+<h3 id="s3-flame">Reading a flame chart</h3>
+<p>
+  The Performance panel shows main-thread work as a <strong>flame chart</strong>. The horizontal axis is <strong>time</strong>. Each box is a function call, and its <strong>width</strong> is how long it ran. The vertical axis is the <strong>call stack</strong>: a box sits under the function that called it. Wide boxes are expensive. A wide box with nothing under it is <em>self time</em>, work done by that function itself. A task over 50 ms is a long task and is flagged. <a class="figref" href="#f3-flame"></a> shows a click that takes 310 ms.
+</p>
+<figure class="diagram" id="f3-flame">
+  <svg class="fig" viewBox="0 0 600 236" role="img" aria-labelledby="f3-fl-t">
+    <title id="f3-fl-t">A flame chart of a click handler that filters, sorts and renders a list, followed by style, layout and paint</title>
+    <defs><pattern id="p-fl" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="5" stroke="#000" stroke-width="1.2"/></pattern></defs>
+    <!-- x(t) = 20 + 1.4 t -->
+    <g font-size="10.5" text-anchor="middle"><text x="20" y="14">0 ms</text><text x="160" y="14">100</text><text x="300" y="14">200</text><text x="440" y="14">300</text></g>
+    <g stroke="#999" stroke-width="0.5"><line x1="160" y1="20" x2="160" y2="160"/><line x1="300" y1="20" x2="300" y2="160"/><line x1="440" y1="20" x2="440" y2="160"/></g>
+    <g stroke="#000" stroke-width="1.2" font-size="11">
+      <rect x="20" y="26" width="434" height="26" fill="#ddd"/><text x="28" y="44" stroke="none">Task: click, 310 ms (long task)</text>
+      <rect x="20" y="52" width="399" height="26" fill="#fff"/><text x="28" y="70" stroke="none">onClick handler</text>
+      <rect x="20" y="78" width="56" height="26" fill="#fff"/><text x="24" y="96" stroke="none" font-size="10">filter</text>
+      <rect x="76" y="78" width="294" height="26" fill="#aaa"/><text x="84" y="96" stroke="none">sortProducts</text>
+      <rect x="370" y="78" width="49" height="26" fill="#fff"/><text x="372" y="96" stroke="none" font-size="10">render</text>
+      <rect x="76" y="104" width="294" height="26" fill="#000"/><text x="84" y="122" stroke="none" style="fill:#fff">compare() runs for every pair: self time</text>
+      <rect x="454" y="52" width="28" height="26" fill="url(#p-fl)"/><rect x="482" y="52" width="49" height="26" fill="#bbb"/><rect x="531" y="52" width="28" height="26" fill="#fff"/><rect x="559" y="52" width="14" height="26" fill="#ddd"/>
+    </g>
+    <g font-size="10"><text x="454" y="94">Style</text><text x="490" y="94">Layout</text><text x="535" y="94">Paint</text><text x="548" y="108">Comp.</text></g>
+    <text x="20" y="152" font-size="11" font-weight="bold">The widest box at the bottom of a stack is where the time goes: sortProducts</text>
+    <g font-size="11"><text x="20" y="178">Width is time. Depth is the call stack: a box sits under the function that called it.</text>
+    <text x="20" y="196">Black box: self time, no calls beneath it. Fix this first.</text>
+    <text x="20" y="214">After the JavaScript, the browser still needs style, layout and paint before the user sees the result.</text></g>
+  </svg>
+  <figcaption>A flame chart for one click: the widest box at the bottom is the cost</figcaption>
+  <p class="credit">Concept: the Main-thread flame chart in the Chrome DevTools Performance panel documentation. Redrawn from scratch with illustrative timings, no screenshot used.</p>
+</figure>
+<p>
+  Read it top-down: the task is 310 ms, almost all of it is the click handler, most of that is <code>sortProducts</code>, and nearly all of that is the comparison function itself. The fix is not to micro-optimize the handler, but to avoid sorting 40,000 items on the main thread: sort once and cache, sort on the server, or move it to a worker (<a class="secref" href="#s3-workers"></a>). The <strong>Bottom-up</strong> tab sums time per function across the whole trace, which finds the most expensive function even when it is called from many places. Use <code>performance.mark</code> and <code>measure</code> (<a class="secref" href="#s3-observer"></a>) to label your own phases so they appear in the trace.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. A user says a click is slow. How do you find the cause in DevTools?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Record a trace of that exact interaction with CPU throttling on, find the interaction, see which part of it is slow, then open the long task and read the flame chart.</p>
+<ol>
+  <li><strong>Reproduce under realistic conditions.</strong> Use the Performance panel with CPU throttling at 4x slowdown, in a clean window with extensions off.</li>
+  <li><strong>Record only the action.</strong> Start recording, click, stop. A short trace is easier to read.</li>
+  <li><strong>Find the interaction</strong> in the Interactions track and read its three parts: input delay, processing time, presentation delay.</li>
+  <li><strong>Open the long task</strong> in the Main track. The widest box at the bottom of the stack is where the time is spent.</li>
+  <li><strong>Use Bottom-up</strong> to see the most expensive functions, and Call Tree for the path to them.</li>
+  <li><strong>Decide the fix</strong> by cause: less work in the handler, yield to the browser, a worker, memoization, a smaller DOM.</li>
+</ol>
+<p><strong>Confirm the fix.</strong> Re-record and compare. Add a User Timing mark for the action so the same phase is labelled next time.</p>
+<p><strong>Common mistakes.</strong> Profiling on a fast laptop without throttling (the problem hides), leaving extensions on, and optimizing a function that is wide only because it contains the real cost beneath it.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is self time versus total time? (Time in the function itself versus including its callees.)</li>
+  <li>How do you measure this for real users? (The web-vitals attribution build.)</li>
+  <li>What if the time is in "Rendering", not "Scripting"? (Reduce DOM size and forced layout.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do you read a network waterfall, and what patterns signal problems?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Each bar is a request on a shared time axis, and the shape and start time of the bars show problems.</p>
+<ul>
+  <li><strong>Parts of a bar:</strong> queueing, DNS and connection setup, waiting (server time, TTFB), and download.</li>
+  <li><strong>Long wait segment:</strong> a slow server or backend. Check caching and server timing.</li>
+  <li><strong>Long download segment:</strong> a big file. Compress, resize or split it.</li>
+  <li><strong>A staircase:</strong> a request chain, such as HTML, then CSS, then font, or script, then API. Break it with preload, by inlining, or by fetching data earlier.</li>
+  <li><strong>A late start for a critical file:</strong> it was discovered late. Put it in the HTML or use a hint.</li>
+  <li><strong>A queue of short bars:</strong> a connection limit, typical of HTTP/1.1. Use HTTP/2 or 3 and fewer files.</li>
+  <li><strong>Gaps:</strong> the main thread was busy, so look in the Performance panel.</li>
+</ul>
+<p><strong>What I check first.</strong> The critical path: which requests must finish before the first paint and before the LCP element, and whether they start as early as they could. Also the priority column and the initiator, to see who asked for each file.</p>
+<p><strong>Trade-off.</strong> A waterfall shows one load on one network. Verify with several runs, a cold and warm cache, and throttled conditions.</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>What do the vertical lines mean? (Milestones such as FCP, LCP, DOMContentLoaded and load.)</li>
+  <li>Why does the first request to an origin look longer? (DNS, TCP and TLS setup.)</li>
+  <li>How does HTTP/2 change the picture? (Requests overlap on one connection.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you find and reduce the size of a JavaScript bundle?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Measure it with an analyzer, find what is large, duplicated or unused, remove or replace it, and enforce a budget so it does not grow back.</p>
+<ol>
+  <li><strong>Build for production with source maps</strong> and open an analyzer such as webpack-bundle-analyzer or source-map-explorer.</li>
+  <li><strong>Read the treemap.</strong> Look for heavy libraries, the same package in two versions, whole utility libraries, locale data, polyfills, and features that are not needed on first load.</li>
+  <li><strong>Check usage</strong> with the Coverage panel: a large share of unused bytes on first load is a split opportunity.</li>
+  <li><strong>Fix by type:</strong> code-split routes and heavy components, import by name from ES modules so tree shaking works, replace heavy libraries with smaller ones or native APIs, drop polyfills your browser targets do not need, and lazy-load third-party widgets.</li>
+  <li><strong>Enforce a budget</strong> in CI so a pull request that adds 50 KB of gzip fails with an explanation.</li>
+</ol>
+<p><strong>Measure the right size.</strong> Transfer size (compressed) matters for the network, but parse, compile and execution cost scale with the uncompressed JavaScript, so a small gzip file can still be slow on a weak phone.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Where do you look for duplicates? (The analyzer, and your lockfile for multiple versions.)</li>
+  <li>Is smaller always faster? (Not if you add many requests or delay critical code.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 3.5 -->
+<h2 id="s3-assets">Asset and JavaScript optimization</h2>
+<p class="overview">JavaScript is the most expensive byte on the web: it must be downloaded, parsed, compiled and executed on the user's device. This topic covers sending less of it and loading the rest at the right time.</p>
+
+<h3 id="s3-minify">Minification and compression</h3>
+<p>
+  <strong>Minification</strong> rewrites code to be smaller without changing behaviour: it removes whitespace and comments, shortens local names and drops dead code. <strong>Compression</strong> (gzip or Brotli) then shrinks the text for transfer, and the browser unpacks it. They stack. Brotli compresses text better than gzip, works over HTTPS, and is best precompressed at the highest level during the build for static files, while dynamic responses use a lower level to save server time (the content-coding table and header details are in <a class="secref" href="#sec-compression"></a>). Do not compress files that are already compressed, such as JPEG, WebP, MP4 and WOFF2. <a class="figref" href="#f3-build-pipeline"></a> shows the pipeline.
+</p>
+<figure class="diagram" id="f3-build-pipeline">
+  <pre class="mermaid">
+flowchart TB
+  S["Source code"] -->|"minify: rename, strip, drop dead code"| M["Smaller code"]
+  M -->|"bundle, hash the file name"| B["app.4f1c9a.js"]
+  B -->|"compress: Brotli and gzip"| Z["Smallest bytes"]
+  Z -->|"served from the CDN"| C["Cached at the edge"]
+  C -->|"browser decompresses, then parses"| E["Executes on the device"]
+  </pre>
+  <figcaption>From source code to the device: minify, hash, compress, cache</figcaption>
+</figure>
+<p>
+  Remember the last arrow: compression helps the <em>network</em>, but the browser still parses and runs the full uncompressed code, so a 100 KB gzip file that expands to 400 KB costs far more on a slow phone than the same bytes of image. The script measures gzip and Brotli on real files from this book's repository (pass your own files to test them), with and without a toy minifier. Real minifiers also rename and remove dead code, so they save more.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/compression-js-css.js"></code></pre>
+<table>
+  <caption>Measured on two real files (the toy minifier only strips comments and whitespace)</caption>
+  <thead><tr><th>File</th><th>Raw</th><th>Brotli</th><th>Minified, then Brotli</th></tr></thead>
+  <tbody>
+    <tr><td>build.js (JavaScript, 32 KB)</td><td>100%</td><td>about 29%</td><td>about 24%</td></tr>
+    <tr><td>book.css (CSS, 13.5 KB)</td><td>100%</td><td>about 25%</td><td>about 18%</td></tr>
+  </tbody>
+</table>
+
+<h3 id="s3-splitting">Code splitting and dynamic import</h3>
+<p>
+  <strong>Code splitting</strong> cuts one large bundle into <strong>chunks</strong> that load when needed. The tool is dynamic <code>import()</code>, which returns a promise for a module and tells the bundler to put it in its own file. Common split points: <strong>routes</strong> (each page is a chunk), <strong>heavy components</strong> (a chart, a rich-text editor, a map, loaded when shown) and <strong>vendor code shared</strong> by several chunks. The result is a small first load, and the cost moves to the users who use the feature. <a class="figref" href="#f3-splitting"></a> shows the structure.
+</p>
+<figure class="diagram" id="f3-splitting">
+  <pre class="mermaid">
+flowchart TB
+  E["Entry bundle: shell and router"] -->|"navigate to reports"| A["Reports chunk"]
+  E -->|"navigate to settings"| B["Settings chunk"]
+  E -->|"click Show chart"| C["Chart library chunk"]
+  A -->|"also needs"| V["Shared chunk"]
+  B -->|"also needs"| V
+  </pre>
+  <figcaption>Code splitting: a small entry bundle and chunks loaded on demand</figcaption>
+</figure>
+<p>
+  The script uses native ES modules, so you can see the effect without a bundler: with a static import the chart library (176 KB here) is downloaded on every page load, and with a dynamic import it is downloaded only when the button is clicked. A bundler such as webpack, Vite or esbuild does the same split at every <code>import()</code> it finds, and the Angular CLI does it for lazy routes.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/code-splitting.js"></code></pre>
+<pre><code class="language-javascript">// React: split by route and by component. The fallback shows while the chunk downloads.
+import { lazy, Suspense } from 'react';
+const Reports = lazy(() => import('./Reports'));          // its own chunk
+export const App = () => (
+  &lt;Suspense fallback={&lt;p&gt;Loading...&lt;/p&gt;}&gt;&lt;Reports /&gt;&lt;/Suspense&gt;
+);
+
+// Angular: lazy-loaded routes (standalone components). The chunk loads when the route is visited.
+// export const routes = [{ path: 'reports', loadComponent: () => import('./reports.component').then(m => m.ReportsComponent) }];</code></pre>
+<p>
+  Two cautions. A chunk loaded on demand adds a request at the moment the user asks, so <strong>prefetch likely chunks</strong> during idle time or on hover to hide the delay. And splitting into too many tiny chunks can lose to a few medium ones, because each request has overhead.
+</p>
+
+<h3 id="s3-treeshake">Tree shaking and removing unused code</h3>
+<p>
+  <strong>Tree shaking</strong> removes exports that nothing imports. It works because ES module <code>import</code> and <code>export</code> are static: a bundler can read the graph without running the code. It does not work well on CommonJS (<code>require</code>), where imports are dynamic. Packages can also declare <code>"sideEffects": false</code> in <code>package.json</code>, which lets a bundler drop whole files that are imported but unused. <a class="figref" href="#f3-treeshake"></a> shows the process.
+</p>
+<figure class="diagram" id="f3-treeshake">
+  <pre class="mermaid">
+flowchart TB
+  S["Source: many exports"] -->|"static import and export"| G["Bundler builds a module graph"]
+  G -->|"marks what is imported"| U["Used code"]
+  G -->|"marks the rest"| X["Unused exports"]
+  SE["sideEffects false in package.json"] -->|"lets whole files go"| X
+  X -->|"minifier deletes them"| O["Smaller output"]
+  U -->|"kept"| O
+  </pre>
+  <figcaption>Tree shaking: the module graph decides what can be deleted</figcaption>
+</figure>
+<p>
+  Tree shaking only helps if you let it. Import by name from an ES module build, avoid barrel files that re-export everything from a package with side effects, and check the result in the analyzer. Beyond that, remove code the browser does not need: dead features and feature flags that are always off, polyfills for browsers you no longer support (set your <code>browserslist</code> honestly), and dependencies you no longer use. The Coverage panel (<a class="secref" href="#s3-devtools"></a>) shows the unused share of what shipped.
+</p>
+<pre><code class="language-javascript">// Heavy: CommonJS build, so the bundler keeps the whole library (about 70 KB minified).
+import _ from 'lodash';
+const ids = _.uniq(list);
+
+// Better: ES module build, import only what you use, so the rest is shaken out.
+import { uniq } from 'lodash-es';
+const ids = uniq(list);
+
+// Best when it is one line: use the platform.
+const ids = [...new Set(list)];</code></pre>
+<pre><code class="language-json">// package.json of YOUR library: tell bundlers which files are safe to drop when unused.
+{ "name": "my-ui-kit", "sideEffects": false, "module": "dist/index.mjs" }</code></pre>
+
+<h3 id="s3-lazy">Lazy loading components, routes and data</h3>
+<p>
+  Splitting decides <em>what</em> is separate. <strong>Lazy loading</strong> decides <em>when</em> to fetch it. The right trigger depends on how likely and how soon the user needs the feature: load now if the first screen needs it, load when it nears the viewport if it is below the fold, load on interaction (or on hover, to start early) if it is behind a click, and load during idle time if it will probably be needed soon. <a class="figref" href="#f3-lazy-when"></a> turns this into questions.
+</p>
+<figure class="diagram" id="f3-lazy-when">
+  <pre class="mermaid">
+flowchart TB
+  A["A feature or component"] -->|"ask"| Q1{"Needed for the first screen?"}
+  Q1 -->|"yes"| N["Load now, with high priority"]
+  Q1 -->|"no"| Q2{"Below the fold?"}
+  Q2 -->|"yes"| V["Load when near the viewport"]
+  Q2 -->|"no"| Q3{"Behind a click or hover?"}
+  Q3 -->|"yes"| I["Load on interaction, prefetch on hover"]
+  Q3 -->|"no"| D["Prefetch during idle time"]
+  </pre>
+  <figcaption>Choosing when to load a feature</figcaption>
+</figure>
+<p>
+  Never lazy-load what the first screen needs, especially the LCP element, because that moves the delay to the most important moment. Show a placeholder of the right size so the page does not shift when the chunk arrives.
+</p>
+<pre><code class="language-javascript">// Load a heavy widget only when its placeholder scrolls near the viewport.
+const slot = document.querySelector('#comments');
+new IntersectionObserver(async (entries, observer) => {
+  if (!entries[0].isIntersecting) return;
+  observer.disconnect();
+  const { mountComments } = await import('./comments.js');
+  mountComments(slot);
+}, { rootMargin: '300px' }).observe(slot);          // start 300 px before it is visible
+
+// Angular templates can express the same idea with deferred views (VERIFY the syntax for your version):
+//   @defer (on viewport) { &lt;comments /&gt; } @placeholder { &lt;div style="min-height: 400px"&gt;&lt;/div&gt; }</code></pre>
+
+<h3 id="s3-third-party">Third-party scripts: async, defer and facades</h3>
+<p>
+  Third-party scripts (analytics, ads, chat, tag managers, A/B tools) often cost more than your own code, because you do not control their size or behaviour, and they can block rendering and the main thread. First choose how a script loads. A plain <code>&lt;script src&gt;</code> blocks the HTML parser. <code>async</code> downloads without blocking and runs as soon as it arrives, in no guaranteed order. <code>defer</code> downloads without blocking and runs after parsing, in order, before <code>DOMContentLoaded</code>. <a class="figref" href="#f3-script-attrs"></a> compares them.
+</p>
+<figure class="diagram" id="f3-script-attrs">
+  <table class="stack">
+    <thead><tr><th>Tag</th><th>Blocks the parser?</th><th>Runs</th><th>Order kept?</th><th>Use for</th></tr></thead>
+    <tbody>
+      <tr><td><code>&lt;script src&gt;</code></td><td>Yes</td><td>Immediately, and parsing waits</td><td>Yes</td><td>Almost nothing in the head</td></tr>
+      <tr><td><code>async</code></td><td>No</td><td>As soon as downloaded</td><td>No</td><td>Independent scripts: analytics</td></tr>
+      <tr><td><code>defer</code></td><td>No</td><td>After parsing, before DOMContentLoaded</td><td>Yes</td><td>Your app code and dependent scripts</td></tr>
+      <tr><td><code>type="module"</code></td><td>No (deferred by default)</td><td>After parsing</td><td>Yes</td><td>Modern ES module code</td></tr>
+    </tbody>
+  </table>
+  <figcaption>How the script loading attributes differ</figcaption>
+</figure>
+<p>
+  The script measures all three with a script that takes 800 ms to arrive. With a plain script the first paint is at about 820 ms and DOMContentLoaded at about 818 ms. With <code>async</code> the first paint is at about 30 ms, and the page is parsed by about 9 ms. With <code>defer</code> the first paint is also about 20 ms, but DOMContentLoaded waits for the script, at about 813 ms.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/script-loading.js"></code></pre>
+<p>
+  Beyond the attribute, apply four habits. <strong>Load later</strong>: start analytics and chat after the page is interactive, or after consent (see <a class="secref" href="#s2-compliance"></a>). <strong>Use a facade</strong>: show a lightweight placeholder, such as a thumbnail with a play button instead of the full video embed, and load the real thing on click. <strong>Contain the damage</strong>: a sandboxed iframe (<a class="secref" href="#s2-iframes"></a>) keeps a widget off your main thread's critical path, and some tools can run third-party code in a worker (VERIFY the maturity of those). <strong>Govern them</strong>: keep an inventory with an owner, a reason and a size, remove what nobody can justify, and pin versions with integrity hashes where you can (<a class="secref" href="#s2-sri"></a>).
+</p>
+<pre><code class="language-html">&lt;!-- A facade: a static image now, the heavy embed only after a click. --&gt;
+&lt;button class="video-facade" data-id="abc123" aria-label="Play video"&gt;
+  &lt;img src="/thumb-abc123.webp" width="560" height="315" loading="lazy" alt=""&gt;
+&lt;/button&gt;
+&lt;script&gt;
+  document.querySelector('.video-facade').addEventListener('click', (e) => {
+    const f = document.createElement('iframe');
+    f.src = 'https://www.youtube-nocookie.com/embed/' + e.currentTarget.dataset.id + '?autoplay=1';
+    f.width = 560; f.height = 315; f.allow = 'autoplay; encrypted-media';
+    e.currentTarget.replaceWith(f);
+  }, { once: true });
+&lt;/script&gt;</code></pre>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What is the difference between code splitting, lazy loading and tree shaking?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Tree shaking removes code nobody uses. Code splitting divides what is left into separate files. Lazy loading decides when each file is fetched. They work together to shrink the first load.</p>
+<ul>
+  <li><strong>Tree shaking</strong> is a build step. It uses the static structure of ES modules to delete unused exports, and it needs ES module builds and, for whole-file removal, <code>sideEffects: false</code>.</li>
+  <li><strong>Code splitting</strong> is also a build step. Each dynamic <code>import()</code>, and each lazy route, becomes its own chunk, so the entry bundle is small.</li>
+  <li><strong>Lazy loading</strong> is a runtime strategy: on route change, on scroll into view, on click or hover, or when idle. It can also apply to images and data, not only code.</li>
+</ul>
+<p><strong>Example.</strong> A dashboard imports a chart library. Tree shaking drops the chart types it never uses. Code splitting puts the chart module in its own chunk. Lazy loading fetches that chunk when the user opens the chart tab, and prefetches it on hover. In my demo the eager version downloaded 176 KB at load and the lazy version none.</p>
+<p><strong>Pitfalls.</strong> Lazy loading what is needed for the first screen delays the page. Too many tiny chunks add request overhead. A chunk loaded on a click causes a visible wait unless it is prefetched or has a placeholder.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why does tree shaking need ES modules? (Static imports can be analyzed without running code.)</li>
+  <li>How do you split in Angular? (Lazy routes with <code>loadComponent</code>, and deferred views.)</li>
+  <li>How do you avoid a visible delay for a lazy chunk? (Prefetch on idle or hover.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. async vs defer vs module scripts, and how do you manage third-party scripts?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A normal script blocks the parser. <code>async</code> and <code>defer</code> both download in parallel, but <code>async</code> runs on arrival in any order, and <code>defer</code> runs after parsing in order.</p>
+<ul>
+  <li><strong>async:</strong> good for independent scripts such as analytics. It does not guarantee order and can run before the DOM is ready.</li>
+  <li><strong>defer:</strong> for your own code and scripts that depend on each other. It runs after the HTML is parsed and before <code>DOMContentLoaded</code>.</li>
+  <li><strong>module:</strong> deferred by default, strict mode, and modern syntax. Add <code>nomodule</code> only if you must support very old browsers.</li>
+</ul>
+<p><strong>Third parties.</strong></p>
+<ol>
+  <li><strong>Audit:</strong> list every script with an owner, reason and size. Remove what is not justified.</li>
+  <li><strong>Load late:</strong> after interaction, idle, or consent. A tag manager should not load before the page is usable.</li>
+  <li><strong>Use facades</strong> for heavy embeds such as video and chat.</li>
+  <li><strong>Contain:</strong> iframes with <code>sandbox</code>, and preconnect only to origins you will use immediately.</li>
+  <li><strong>Measure:</strong> Lighthouse's third-party summary and the DevTools main-thread view by origin. Add a budget.</li>
+</ol>
+<p><strong>Evidence.</strong> In my demo a synchronous script that took 800 ms delayed the first paint to about 820 ms, while async and defer painted in about 20 to 30 ms.</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>Can <code>async</code> and <code>defer</code> be combined? (<code>async</code> wins in modern browsers.)</li>
+  <li>How do third parties affect INP? (Their long tasks block input.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. gzip or Brotli? What else belongs in a build for small assets?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Use Brotli for text over HTTPS, with gzip as a fallback. Precompress static files at a high level, and compress dynamic responses at a lower one. Minify first.</p>
+<ul>
+  <li><strong>Brotli versus gzip:</strong> Brotli compresses HTML, CSS and JavaScript better, typically a noticeable share smaller than gzip, but it is slower at the highest levels. Precompress static assets at build time, and use a lower level for on-the-fly responses.</li>
+  <li><strong>Minification:</strong> strip comments and whitespace, mangle local names, drop dead code. It stacks with compression. In my measurement Brotli alone sent about a quarter of a real JavaScript file, and minify plus Brotli a little less.</li>
+  <li><strong>Hashed file names</strong> with a one-year immutable cache, so a deploy changes the name and nothing is purged.</li>
+  <li><strong>Modern output:</strong> target current browsers, which needs fewer polyfills and less transpiled code.</li>
+  <li><strong>Do not compress</strong> already-compressed formats: JPEG, PNG, WebP, MP4, WOFF2.</li>
+  <li><strong>Source maps</strong> go to your error tracker, not the public site.</li>
+</ul>
+<p><strong>The catch.</strong> Compression reduces transfer, not the parse, compile and run cost of JavaScript. A smaller download of the same amount of code is not a smaller CPU bill, so also reduce what you ship. Newer codings such as Zstandard are appearing in browsers (VERIFY support).</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>Which header tells the server what the client accepts? (<code>Accept-Encoding</code>, see Chapter 1.)</li>
+  <li>Why add <code>Vary: Accept-Encoding</code>? (So caches keep a copy per encoding.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 3.6 -->
+<h2 id="s3-media">Image, font and CSS optimization</h2>
+<p class="overview">Images are usually the largest bytes on a page and the usual LCP element. Fonts and CSS decide whether text appears and whether the page jumps. This topic covers formats, loading, priority and the habits that keep layout stable.</p>
+
+<h3 id="s3-image-formats">Modern formats and responsive images</h3>
+<p>
+  Choose the format by what the image is. <strong>JPEG</strong> suits photos and works everywhere. <strong>PNG</strong> is lossless and handles transparency, but is large for photos. <strong>WebP</strong> handles photos, transparency and animation at smaller sizes and is widely supported. <strong>AVIF</strong> usually compresses best, but is slower to encode (VERIFY current support in the browsers you target). <strong>SVG</strong> is right for logos and icons, since it is vector and scales for free. Use <strong>video</strong> instead of animated GIFs, which are huge. <a class="figref" href="#f3-image-decision"></a> shows the choice.
+</p>
+<figure class="diagram" id="f3-image-decision">
+  <pre class="mermaid">
+flowchart TB
+  I["An image to serve"] -->|"what is it?"| T{"Type"}
+  T -->|"photo"| P["AVIF or WebP, JPEG fallback"]
+  T -->|"logo or icon"| S["SVG"]
+  T -->|"flat-colour screenshot"| W["WebP lossless or PNG"]
+  T -->|"animation"| V["Video: MP4 or WebM"]
+  P -->|"then"| R["Several widths with srcset and sizes"]
+  </pre>
+  <figcaption>Choosing an image format, then the right sizes</figcaption>
+</figure>
+<p>
+  The second saving is <strong>size</strong>: do not send a 3000 px image to a 400 px slot. <code>srcset</code> lists the same image in several widths, and <code>sizes</code> tells the browser how wide the image will be displayed, so it can pick the smallest file that looks sharp on that screen and pixel density. <code>&lt;picture&gt;</code> adds format fallbacks (the browser takes the first <code>&lt;source&gt;</code> it supports) and art direction (a different crop on a small screen). An image CDN or a build step can generate the sizes, and Angular's <code>NgOptimizedImage</code> and similar framework components automate <code>srcset</code>, dimensions and priority (VERIFY options for your version). The script encodes one synthetic picture in several formats using the browser's own encoders.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/image-formats.js"></code></pre>
+<table>
+  <caption>Measured: one synthetic 1200 by 800 picture, encoded by Chromium (illustrative, test your own images)</caption>
+  <thead><tr><th>Format</th><th>Size</th><th>Share of PNG</th></tr></thead>
+  <tbody>
+    <tr><td>PNG (lossless)</td><td>about 1.6 MB</td><td>100%</td></tr>
+    <tr><td>JPEG, quality 0.85</td><td>about 100 KB</td><td>about 6%</td></tr>
+    <tr><td>WebP, quality 0.85</td><td>about 60 KB</td><td>about 4%</td></tr>
+    <tr><td>WebP, quality 0.75</td><td>about 25 KB</td><td>about 2%</td></tr>
+  </tbody>
+</table>
+<pre><code class="language-html">&lt;!-- Format fallback, the right size per screen, and reserved space. The browser picks the first source it understands. --&gt;
+&lt;picture&gt;
+  &lt;source type="image/avif" srcset="/img/hero-480.avif 480w, /img/hero-960.avif 960w, /img/hero-1600.avif 1600w" sizes="(min-width: 1024px) 800px, 100vw"&gt;
+  &lt;source type="image/webp" srcset="/img/hero-480.webp 480w, /img/hero-960.webp 960w, /img/hero-1600.webp 1600w" sizes="(min-width: 1024px) 800px, 100vw"&gt;
+  &lt;img src="/img/hero-960.jpg" width="800" height="450" alt="Runner on a trail"
+       srcset="/img/hero-480.jpg 480w, /img/hero-960.jpg 960w, /img/hero-1600.jpg 1600w" sizes="(min-width: 1024px) 800px, 100vw"&gt;
+&lt;/picture&gt;</code></pre>
+
+<h3 id="s3-image-priority">Lazy loading and priority for images</h3>
+<p>
+  The rule is simple: <strong>load what is visible first, and delay the rest</strong>. Add <code>loading="lazy"</code> to images below the first screen, so the browser fetches them near the viewport. Do <strong>not</strong> lazy-load the LCP image or anything in the first viewport: it delays exactly the metric you care about. For the LCP image add <code>fetchpriority="high"</code>, so it is fetched ahead of other images, and make sure it is in the HTML, where the preload scanner finds it, and not set by JavaScript or only in CSS. <code>decoding="async"</code> lets the browser decode off the critical path. <a class="figref" href="#f3-image-priority"></a> is the decision per image.
+</p>
+<figure class="diagram" id="f3-image-priority">
+  <pre class="mermaid">
+flowchart TB
+  A["An image"] -->|"ask"| Q1{"The LCP element?"}
+  Q1 -->|"yes"| H["In the HTML, fetchpriority high, never lazy"]
+  Q1 -->|"no"| Q2{"In the first viewport?"}
+  Q2 -->|"yes"| E["Default loading, sized"]
+  Q2 -->|"no"| L["loading lazy, decoding async, sized"]
+  </pre>
+  <figcaption>Loading and priority settings for each image</figcaption>
+</figure>
+<p>
+  The script serves a page of 30 large images and counts what the browser fetches at load. Without <code>loading="lazy"</code> all 30 are fetched, about 5 MB. With it, only the ones near the viewport are fetched, 6 of 30, about 1 MB, and the rest follow as the user scrolls. Use a <strong>placeholder of the same size</strong> (a flat colour or a tiny blurred preview) so lazy images do not move the layout when they arrive.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/lazy-images.js"></code></pre>
+<pre><code class="language-html">&lt;!-- The hero is the LCP image: eager, high priority, in the markup. --&gt;
+&lt;img src="/img/hero-960.webp" width="800" height="450" fetchpriority="high" alt="Runner on a trail"&gt;
+
+&lt;!-- Everything lower on the page is lazy, async-decoded and sized. --&gt;
+&lt;img src="/img/card-1.webp" width="400" height="300" loading="lazy" decoding="async" alt="Trail shoe"&gt;</code></pre>
+
+<h3 id="s3-fonts">Fonts: font-display, preloading and fallback metrics</h3>
+<p>
+  A web font is a late resource: the browser only discovers it after the CSS arrives and the text that uses it is laid out. Meanwhile it must decide what to show. <code>font-display</code> chooses. <code>swap</code> shows a fallback font at once and swaps when the web font arrives (good for text, but the swap can shift the layout). <code>block</code> hides the text for a short period, which delays reading. <code>optional</code> uses the web font only if it arrives very quickly, otherwise keeps the fallback for that page view, so there is no shift. <code>fallback</code> sits in between. <a class="figref" href="#f3-font-states"></a> shows the path a piece of text takes.
+</p>
+<figure class="diagram" id="f3-font-states">
+  <pre class="mermaid">
+stateDiagram-v2
+  [*] --> Requested : text needs a web font
+  Requested --> Hidden : block period, text is invisible
+  Requested --> Fallback : swap, fallback or optional shows fallback text at once
+  Hidden --> WebFont : font arrives in time
+  Hidden --> Fallback : block period ends first
+  Fallback --> WebFont : font arrives, text swaps and may shift
+  WebFont --> [*] : font settled
+  </pre>
+  <figcaption>What the browser shows while a web font loads</figcaption>
+</figure>
+<table>
+  <caption>font-display values (the exact periods are defined by the specification, and browsers differ slightly, VERIFY)</caption>
+  <thead><tr><th>Value</th><th>Text while loading</th><th>Swap later?</th><th>Use when</th></tr></thead>
+  <tbody>
+    <tr><td><code>block</code></td><td>Invisible for up to about 3 s</td><td>Yes</td><td>Icon fonts, where a fallback glyph would be wrong</td></tr>
+    <tr><td><code>swap</code></td><td>Fallback at once</td><td>Yes, any time</td><td>Body text where content matters most</td></tr>
+    <tr><td><code>fallback</code></td><td>Invisible for about 0.1 s, then fallback</td><td>Yes, within about 3 s</td><td>A compromise between flash and delay</td></tr>
+    <tr><td><code>optional</code></td><td>Invisible for about 0.1 s, then fallback</td><td>No: the web font is used from the next page view if it arrived</td><td>When layout stability matters more than the exact font</td></tr>
+  </tbody>
+</table>
+<p>
+  Five habits make fonts cheap. <strong>Use WOFF2</strong>, the compressed format. <strong>Subset</strong> to the characters you need (<code>unicode-range</code> loads only the scripts used). <strong>Limit weights and styles</strong>, or use one <strong>variable font</strong>. <strong>Self-host</strong>, because browsers no longer share a font cache between sites, so a third-party host gives no cache benefit and adds a connection. <strong>Preload</strong> the one or two fonts the first screen needs (with <code>crossorigin</code>, which is required even for same-origin fonts). Finally, to stop the swap from shifting text, define a <strong>fallback face with matching metrics</strong> using <code>size-adjust</code> and the override descriptors, so the fallback occupies nearly the same space as the web font.
+</p>
+<pre><code class="language-html">&lt;link rel="preload" href="/fonts/inter-var.woff2" as="font" type="font/woff2" crossorigin&gt;
+&lt;style&gt;
+  @font-face { font-family: "Inter"; src: url("/fonts/inter-var.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+  /* A local fallback adjusted to match Inter's metrics, so the swap barely moves anything. Values come from a tool such as
+     Fontaine or Capsize, or from measuring (VERIFY browser support for the override descriptors). */
+  @font-face { font-family: "Inter Fallback"; src: local("Arial"); size-adjust: 107%; ascent-override: 90%; descent-override: 22%; line-gap-override: 0%; }
+  body { font-family: "Inter", "Inter Fallback", sans-serif; }
+&lt;/style&gt;</code></pre>
+
+<h3 id="s3-critical-css">Critical CSS and unused CSS</h3>
+<p>
+  CSS blocks rendering (<a class="secref" href="#s3-crp"></a>), so the browser cannot paint until every stylesheet in the head has arrived. <strong>Critical CSS</strong> is the small amount of CSS needed for the first screen. Inline it in the <code>&lt;head&gt;</code> and load the full stylesheet without blocking, so the first paint waits for nothing on the network. A common target is to keep the inlined part within the first round trip of data, roughly 14 KB compressed (a rule of thumb that depends on the connection's initial window, VERIFY). <a class="figref" href="#f3-css-delivery"></a> compares the two deliveries, and the measured demo is in the critical rendering path section: first paint falls from about 730 ms to about 20 ms.
+</p>
+<figure class="diagram" id="f3-css-delivery">
+  <pre class="mermaid">
+flowchart TB
+  A["Before: one big stylesheet in the head"] -->|"blocks"| B["First paint waits for the whole file"]
+  C["After: critical CSS inlined"] -->|"nothing to wait for"| D["First paint at once"]
+  C -->|"full stylesheet loads without blocking"| E["Rest of the styles applied after load"]
+  </pre>
+  <figcaption>Blocking CSS delivery compared with inlined critical CSS</figcaption>
+</figure>
+<p>
+  Extraction can be automated: some build tools inline critical CSS for you (the Angular CLI does this for the initial styles, and plugins such as Critters exist for other setups, VERIFY for your versions). Two cautions: inline styles need a nonce or hash under a strict CSP (<a class="secref" href="#s2-csp"></a>), and critical CSS for a page template must match what the page shows, so extract it per template. The other half is <strong>unused CSS</strong>. Large frameworks and old code leave thousands of rules that no page uses. Find them with the Coverage panel, remove them with a purge step (Tailwind and PurgeCSS-style tools scan your templates), and avoid <code>@import</code> inside CSS, which creates a request chain. For long pages, <code>content-visibility: auto</code> lets the browser skip rendering off-screen sections until they are near the viewport.
+</p>
+<pre><code class="language-html">&lt;head&gt;
+  &lt;style&gt;/* critical CSS: header, hero, fonts used above the fold */ body{margin:0;font:18px sans-serif} .hero{min-height:60vh}&lt;/style&gt;
+  &lt;!-- The full stylesheet loads without blocking rendering, then switches on. --&gt;
+  &lt;link rel="stylesheet" href="/app.7be201.css" media="print" onload="this.media='all'"&gt;
+  &lt;noscript&gt;&lt;link rel="stylesheet" href="/app.7be201.css"&gt;&lt;/noscript&gt;
+&lt;/head&gt;
+&lt;style&gt;
+  /* Skip layout and paint of long off-screen sections until they approach the viewport. */
+  .article-section { content-visibility: auto; contain-intrinsic-size: auto 800px; }
+&lt;/style&gt;</code></pre>
+
+<h3 id="s3-cls">Avoiding layout shifts</h3>
+<p>
+  A layout shift happens when something already on screen moves because something else changed size or appeared. The user sees text jump away from under their finger, or taps the wrong button. Almost every shift has one of five causes, listed in <a class="figref" href="#f3-cls-causes"></a> with the fix.
+</p>
+<figure class="diagram" id="f3-cls-causes">
+  <table class="stack">
+    <thead><tr><th>Cause</th><th>Why it shifts</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td>Images, video, iframes without size</td><td>The browser does not know the height until the file arrives</td><td>Set <code>width</code> and <code>height</code>, or <code>aspect-ratio</code></td></tr>
+      <tr><td>Ads, embeds and widgets that load late</td><td>The slot starts empty and grows</td><td>Reserve a slot with <code>min-height</code> of the common size</td></tr>
+      <tr><td>Content inserted above existing content</td><td>Banners, cookie bars and notices push everything down</td><td>Insert below the fold, overlay with <code>position: fixed</code>, or reserve space</td></tr>
+      <tr><td>Web fonts that swap</td><td>The fallback has different metrics from the web font</td><td>Metric-matched fallback, <code>font-display: optional</code>, preload</td></tr>
+      <tr><td>Animations that change layout properties</td><td>Moving with <code>top</code>, <code>height</code> or <code>margin</code> reflows neighbours</td><td>Animate <code>transform</code> and <code>opacity</code> only</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The five common causes of layout shift and their fixes</figcaption>
+</figure>
+<p>
+  The script measures CLS with <code>PerformanceObserver</code> for four pages. An image with no dimensions that arrives after 500 ms scores about 0.22, which is "needs improvement", and the same image with <code>width</code> and <code>height</code> scores 0. A banner injected above the content scores about 0.20, and with its slot reserved scores 0. Shifts within 500 ms of a user input do not count, so a menu that opens on tap is fine, and one that opens on its own is not.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/layout-shift.js"></code></pre>
+<pre><code class="language-css">/* Reserve space before the content arrives. */
+img, video { max-width: 100%; height: auto; }          /* with width and height attributes, the ratio is kept */
+.ad-slot   { min-height: 250px; }                      /* the most common ad size */
+.thumb     { aspect-ratio: 16 / 9; background: #eee; } /* a placeholder of the right shape */</code></pre>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. How do you optimize images for a good LCP?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Find the LCP image, make it discoverable and high priority, and make it small. Then handle all other images as lazy.</p>
+<ol>
+  <li><strong>Make it discoverable.</strong> The image must be in the HTML, as an <code>&lt;img&gt;</code> or a preloaded resource, so the preload scanner finds it. An image set by JavaScript or only as a CSS background is found late. In my demo a late-discovered image started at about 320 ms and a preloaded one at about 6 ms, and LCP fell from about 480 ms to about 320 ms.</li>
+  <li><strong>Prioritize it.</strong> <code>fetchpriority="high"</code>, and never <code>loading="lazy"</code>.</li>
+  <li><strong>Shrink it.</strong> A modern format (AVIF or WebP with a JPEG fallback), the right width through <code>srcset</code> and <code>sizes</code>, and sensible quality (around 75 to 85).</li>
+  <li><strong>Deliver it close.</strong> An image CDN, with long caching on versioned URLs.</li>
+  <li><strong>Reserve space</strong> with width and height, so it does not cause CLS.</li>
+</ol>
+<p><strong>Break LCP into parts.</strong> TTFB, resource load delay (when it starts), resource load duration (its size) and element render delay (what blocks painting once it arrives). The fix depends on which part is largest.</p>
+<p><strong>Trade-offs.</strong> AVIF costs encoding time, so use a pipeline or image CDN. Preloading too many things steals bandwidth from the LCP image.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if the LCP element is text? (Fonts and render-blocking CSS matter, not images.)</li>
+  <li>How does <code>sizes</code> differ from <code>srcset</code>? (<code>sizes</code> says how wide the slot is, <code>srcset</code> lists the files.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do you prevent layout shifts?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Reserve space for everything that arrives later, and do not insert content above what the user is already looking at.</p>
+<ul>
+  <li><strong>Media:</strong> set <code>width</code> and <code>height</code> (or <code>aspect-ratio</code>) on images, videos and iframes. The browser then reserves the box before the file arrives.</li>
+  <li><strong>Dynamic content:</strong> reserve a slot of the typical size for ads, embeds and personalised blocks. Use skeletons that match the final size.</li>
+  <li><strong>Banners and bars:</strong> overlay them with <code>position: fixed</code> or place them where they do not push content.</li>
+  <li><strong>Fonts:</strong> preload the main font, use a metric-matched fallback with <code>size-adjust</code>, or <code>font-display: optional</code>.</li>
+  <li><strong>Animations:</strong> use <code>transform</code> and <code>opacity</code>, not layout properties.</li>
+  <li><strong>Client-side rendering:</strong> render the final structure from the start, not an empty shell that fills in.</li>
+</ul>
+<p><strong>How I find them.</strong> The DevTools Rendering tab highlights layout shift regions, and the Performance panel has a Layout Shifts track. In the field, the web-vitals attribution build names the element that shifted most. In my demo, an undimensioned image scored a CLS of about 0.22 and a late banner about 0.20, and reserving space brought both to 0.</p>
+<p><strong>Nuance.</strong> Shifts within 500 ms of a user action do not count, and CLS is the worst burst, not the lifetime sum.</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>What is a good CLS? (0.1 or less at the 75th percentile.)</li>
+  <li>How do single-page apps differ? (Route changes are not new page loads, so they need careful handling.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. What is critical CSS, and how do you choose a font-display value?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Critical CSS is the small subset of styles the first screen needs, inlined so the first paint does not wait for a stylesheet. <code>font-display</code> chooses what users see while a web font loads.</p>
+<ul>
+  <li><strong>Why critical CSS:</strong> stylesheets block rendering. Inlining the needed rules removes a round trip from the critical path, and the rest loads without blocking. My demo went from a first paint of about 730 ms to about 20 ms.</li>
+  <li><strong>How:</strong> use a tool that inlines critical CSS per page template (the Angular CLI does for initial styles, VERIFY), keep it small, and load the full file with a non-blocking pattern.</li>
+  <li><strong>Costs:</strong> the inlined part is repeated in every HTML response and is not cached separately. A strict CSP needs a nonce or hash for it.</li>
+  <li><strong><code>swap</code>:</strong> text is visible at once, but the swap can shift layout. Pair it with a metric-matched fallback.</li>
+  <li><strong><code>optional</code>:</strong> best for stability, but the web font may not show on the first visit.</li>
+  <li><strong><code>block</code>:</strong> only for icon fonts. Invisible text hurts reading and LCP.</li>
+</ul>
+<p><strong>My default.</strong> Preload one or two key WOFF2 fonts, <code>font-display: swap</code> plus an adjusted fallback for body text, and <code>optional</code> for decorative fonts.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why does <code>preload</code> for a font need <code>crossorigin</code>? (Fonts are fetched in anonymous CORS mode.)</li>
+  <li>How do you remove unused CSS safely? (Coverage panel, then a purge step that scans templates and a safelist for dynamic classes.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 3.7 -->
+<h2 id="s3-caching">Caching strategies</h2>
+<p class="overview">The fastest request is the one you never make, and the next fastest is one answered from a nearby cache. This topic maps the cache layers between the user and your database, and how to use each. Header syntax and values are in Chapter 1, so this topic is about strategy.</p>
+
+<h3 id="s3-cache-layers">The cache layers between the user and the data</h3>
+<p>
+  A request can be answered at several layers. Each layer is closer to the user and faster than the one behind it, and each can be wrong in its own way: the nearer the cache, the harder it is to invalidate. <a class="figref" href="#f3-cache-layers"></a> shows the path from the page to the origin.
+</p>
+<figure class="diagram" id="f3-cache-layers">
+  <pre class="mermaid">
+flowchart TB
+  R["Request for data or a file"] -->|"first"| M{"In-app memory cache?"}
+  M -->|"miss"| S{"Service worker cache?"}
+  S -->|"miss"| H{"Browser HTTP cache?"}
+  H -->|"miss"| C{"CDN edge cache?"}
+  C -->|"miss"| O["Origin: app cache, then database"]
+  M -->|"hit"| X["Answer"]
+  S -->|"hit"| X
+  H -->|"hit"| X
+  C -->|"hit"| X
+  O -->|"fills the layers on the way back"| X
+  </pre>
+  <figcaption>The cache layers a request passes through, from the page to the origin</figcaption>
+</figure>
+<p>
+  The first layer is memory inside your app, such as the cache in TanStack Query or Apollo, which answers in microseconds. The service worker's Cache Storage is programmable and works offline. The browser's HTTP cache follows the response headers. A CDN edge cache serves many users from a location near them. Behind your server there are usually more caches, such as Redis, before the database. The design question for each kind of content is <em>which layers may hold it, and for how long</em>.
+</p>
+
+<h3 id="s3-http-cdn">HTTP cache and CDN strategy</h3>
+<p>
+  Chapter 1 explains how <code>Cache-Control</code>, <code>ETag</code> and conditional requests work (<a class="secref" href="#sec-http-caching"></a>), and tabulates every directive with its direction (<a class="secref" href="#sec-both-headers"></a>). The decision to make is which policy fits which content. <a class="figref" href="#f3-cache-strategy"></a> gives a policy per kind of asset. The principle is to make assets <strong>immutable by name</strong> (the file name contains a content hash, so it never changes under the same URL), and then cache them for as long as possible.
+</p>
+<figure class="diagram" id="f3-cache-strategy">
+  <table class="stack">
+    <thead><tr><th>Content</th><th>Policy</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Hashed JS, CSS, fonts (<code>app.4f1c9a.js</code>)</td><td>Long <code>max-age</code> (a year), <code>immutable</code></td><td>The name changes when the content changes, so there is nothing to revalidate</td></tr>
+      <tr><td>HTML document</td><td><code>no-cache</code> with an ETag, or a short CDN lifetime with purge on deploy</td><td>It points at the new hashed files, so it must update at once</td></tr>
+      <tr><td>Images with stable URLs</td><td>Medium lifetime, or version the URL</td><td>An unversioned URL cannot be invalidated in browsers</td></tr>
+      <tr><td>Public API reads</td><td>Short <code>s-maxage</code> at the CDN, with <code>stale-while-revalidate</code></td><td>Many users share one answer</td></tr>
+      <tr><td>Personalised API reads</td><td><code>private</code>, short or revalidated, never at a shared cache</td><td>A shared cache must not serve one user's data to another</td></tr>
+      <tr><td>The service worker script</td><td><code>no-cache</code></td><td>Updates must be found quickly</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A caching policy for each kind of content</figcaption>
+</figure>
+<p>
+  For a CDN, also design the <strong>cache key</strong> (which parts of the URL and headers separate two copies, see <code>Vary</code> in the headers reference), and the <strong>purge</strong> path (by URL or by a tag, used by deploys and content updates). The script visits a page twice and shows what the second visit costs under three policies: no headers (the full 100 KB again), <code>no-cache</code> with an ETag (a round trip but no body, a <code>304</code>), and <code>immutable</code> (nothing at all).
+</p>
+<pre><code class="language-javascript" data-src="03-performance/cache-policies.js"></code></pre>
+
+<h3 id="s3-swr">Stale-while-revalidate and invalidation</h3>
+<p>
+  <strong>Stale-while-revalidate</strong> answers immediately from the cache, even if the copy is a little old, and refreshes it in the background for next time. The user never waits for the network after the first load, and data stays reasonably fresh. It exists as an HTTP directive (see <a class="secref" href="#sec-both-headers"></a>), in service worker strategies (next subtopic) and in data libraries such as SWR and TanStack Query, where <em>stale time</em> decides how long a result counts as fresh. <a class="figref" href="#f3-swr-seq"></a> shows the sequence.
+</p>
+<figure class="diagram" id="f3-swr-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant P as Page
+  participant C as Cache
+  participant O as Origin
+  P->>C: Request
+  C-->>P: Stale copy at once
+  C->>O: Revalidate in the background
+  O-->>C: Fresh copy, stored
+  P->>C: Next request
+  C-->>P: Fresh copy
+  </pre>
+  <figcaption>Stale-while-revalidate: answer now, refresh for next time</figcaption>
+</figure>
+<p>
+  The trade-off is that <em>one</em> user can see slightly old data, so it suits feeds, profiles and settings, and does not suit balances or stock levels at checkout. <strong>Invalidation</strong> is the hard part. The robust options are: put a content hash or version in the URL (a new URL is a guaranteed miss), keep lifetimes short and use validators (ETag) so a stale copy is cheap to check, purge by URL or tag at the CDN when content changes, and in apps, invalidate a cached query when you know a mutation changed it. The script below implements stale-while-revalidate for data in about thirty lines, with request sharing, and shows a call that is stale, answered at once, and refreshed in the background.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/swr-cache.js"></code></pre>
+
+<h3 id="s3-sw">Service workers and cache strategies</h3>
+<p>
+  A <strong>service worker</strong> is a script that sits between your page and the network, and runs even when the page is closed. It sees every request and can answer from the <strong>Cache Storage</strong>, from the network, or from code. That makes offline support, instant repeat loads and precise strategies possible. It runs only on HTTPS (and <code>localhost</code>), and has its own <strong>lifecycle</strong>: a new version installs while the old one still controls open pages, and waits until it can take over (<a class="figref" href="#f3-sw-lifecycle"></a>).
+</p>
+<figure class="diagram" id="f3-sw-lifecycle">
+  <pre class="mermaid">
+stateDiagram-v2
+  [*] --> Installing : register is called
+  Installing --> Waiting : install finished, an old worker still controls pages
+  Installing --> Active : install finished, no old worker
+  Waiting --> Active : old pages closed, or skipWaiting is called
+  Active --> Redundant : a newer worker takes over
+  Redundant --> [*] : discarded
+  </pre>
+  <figcaption>The lifecycle of a service worker version</figcaption>
+  <p class="credit">Concept: the service worker lifecycle described on web.dev and MDN. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  Inside the <code>fetch</code> handler you pick a <strong>strategy</strong> per kind of request (<a class="figref" href="#f3-sw-strategies"></a>). <strong>Cache first</strong> for versioned static files. <strong>Network first</strong> for data that must be fresh, falling back to cache when offline. <strong>Stale-while-revalidate</strong> for content where a quick answer beats an exact one. <strong>Cache only</strong> for a precached shell, and <strong>network only</strong> for requests that must never be cached, such as a payment call. Libraries such as Workbox implement these, and add precaching and expiry (VERIFY the current API).
+</p>
+<figure class="diagram" id="f3-sw-strategies">
+  <pre class="mermaid">
+flowchart TB
+  F["fetch event"] -->|"hashed static file"| A["Cache first"]
+  F -->|"data that must be fresh"| B["Network first, cache fallback"]
+  F -->|"feed, avatar, config"| C["Stale-while-revalidate"]
+  F -->|"offline fallback page"| D["Cache only"]
+  F -->|"POST, payments"| E["Network only"]
+  </pre>
+  <figcaption>Which service worker strategy fits which request</figcaption>
+  <p class="credit">Concept: the caching strategies described in the Workbox documentation and web.dev's offline cookbook. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The script registers a real worker with three strategies and shows what the page sees. Cache first returns the same value forever, with one server request. Network first returns a fresh value every time, and when the network goes offline it still answers from the cache. Stale-while-revalidate returns the previous copy immediately and the newest one on the next call. The most common production bug is a worker that keeps serving an old version of the app: never cache the worker file itself for long, version your cache names, delete old caches on activate, and tell the user when a new version is ready.
+</p>
+<pre><code class="language-javascript" data-src="03-performance/sw-strategies.js"></code></pre>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Describe the caching layers for a web app and what you would cache at each.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> From the user outward: in-app memory, a service worker cache, the browser HTTP cache, a CDN, and server-side caches. Each holds what is safe at its level.</p>
+<ul>
+  <li><strong>In-app memory:</strong> query results, with a stale time. Instant, lost on reload.</li>
+  <li><strong>Service worker cache:</strong> the app shell and static assets for offline and instant repeat loads, and chosen API responses with a strategy.</li>
+  <li><strong>Browser HTTP cache:</strong> hashed assets for a year with <code>immutable</code>, HTML with <code>no-cache</code> and an ETag.</li>
+  <li><strong>CDN:</strong> public, shareable content, such as static files, images and public API reads. Use <code>s-maxage</code>, and purge on deploy or content change.</li>
+  <li><strong>Server caches:</strong> expensive queries and computed fragments in Redis or in memory, in front of the database.</li>
+</ul>
+<p><strong>The rules I follow.</strong> Never put personalised data in a shared cache (<code>private</code>). Make assets immutable by hashing the name, so invalidation is a new URL. Keep HTML fresh so it points to the newest files. Every layer needs an invalidation story, and the nearer to the user it is, the harder invalidation is.</p>
+<p><strong>Example.</strong> My demo showed the cost on a second visit: no headers meant the full 100 KB again, a validator meant a 304 with no body, and <code>immutable</code> meant no request.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you cache an authenticated API at the CDN? (Usually you do not. Cache a public subset, or use short private caching.)</li>
+  <li>What is a cache key? (What separates two cached copies: URL plus <code>Vary</code> headers.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What is stale-while-revalidate, and how do you invalidate caches?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> It serves a cached copy immediately, even if it is stale, and refreshes it in the background so the next request gets fresh data. The user never waits for the network after the first load.</p>
+<ul>
+  <li><strong>Where it appears:</strong> the <code>stale-while-revalidate</code> cache directive (browser and CDN), a service worker strategy, and data libraries such as SWR and TanStack Query.</li>
+  <li><strong>When to use it:</strong> feeds, profiles, dashboards, config. Not for data where stale is wrong, such as stock, prices at checkout or balances.</li>
+  <li><strong>Trade-off:</strong> one user can briefly see old data. You gain speed and resilience, because it still works when the origin is slow.</li>
+</ul>
+<p><strong>Invalidation options.</strong></p>
+<ol>
+  <li><strong>Change the URL:</strong> a content hash or version in the file name. A new URL is a guaranteed miss, so no purge is needed.</li>
+  <li><strong>Short lifetime plus validators:</strong> an ETag makes a stale check cheap.</li>
+  <li><strong>Purge:</strong> by URL or tag at the CDN, triggered by a deploy or a content change.</li>
+  <li><strong>App-level:</strong> after a mutation, mark the related queries stale so they refetch.</li>
+</ol>
+<p><strong>My demo.</strong> A cache with a 200 ms freshness window answered the first call from the network, the second instantly, the third instantly while refreshing in the background, and the fourth with the new value.</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>What is the difference between <code>no-cache</code> and stale-while-revalidate? (<code>no-cache</code> always revalidates before use. SWR uses first and revalidates after.)</li>
+  <li>How does a hashed file name help? (It makes the URL immutable.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do service workers cache, and what can go wrong?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A service worker intercepts requests and answers them with a strategy: cache first, network first, stale-while-revalidate, cache only or network only. It also enables offline support.</p>
+<ul>
+  <li><strong>Precache</strong> the app shell at install time, and use <strong>runtime caching</strong> for other requests as they happen.</li>
+  <li><strong>Choose per request type:</strong> cache first for hashed assets, network first for fresh data, SWR for feeds, network only for writes.</li>
+  <li><strong>Lifecycle:</strong> a new worker installs, waits for old pages to close, then activates. <code>skipWaiting</code> and <code>clients.claim</code> speed this up but can mix versions.</li>
+</ul>
+<p><strong>What goes wrong.</strong></p>
+<ul>
+  <li><strong>Stuck on an old version:</strong> the HTML or worker file itself got cached. Serve the worker with <code>no-cache</code>, version your caches, and delete old ones on activate.</li>
+  <li><strong>Caching errors or opaque responses</strong>, so a failed fetch is served forever. Cache only successful responses.</li>
+  <li><strong>Caching personalised or sensitive data</strong> on a shared device.</li>
+  <li><strong>Unbounded storage:</strong> set expiry and size limits.</li>
+  <li><strong>Hard to debug:</strong> use the DevTools Application panel and a "bypass for network" option.</li>
+</ul>
+<p><strong>Update UX.</strong> Tell the user when a new version is waiting, and offer a refresh, rather than reloading under them. In my demo cache first returned the same value for three calls with one server request, network first returned fresh values and still answered offline.</p>
+<p><strong>Follow-ups.</strong></p>
+<ul class="followups">
+  <li>Does a service worker work on HTTP? (Only on HTTPS and localhost.)</li>
+  <li>How do you test it? (A real server, DevTools, and offline mode.)</li>
+  <li>What does Workbox add? (Ready-made strategies, precaching and expiry.)</li>
+</ul>
+</div>
+</div>
