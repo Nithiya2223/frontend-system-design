@@ -80,7 +80,7 @@ base = os.path.basename(path)[:-5]
 code_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(path)))), 'code', base)
 ref = set(re.findall(r'data-src="[^/"]+/([^"]+)"', s))
 have = {os.path.relpath(os.path.join(r, f), code_dir) for r, _, fs in os.walk(code_dir) for f in fs
-        if f not in ('README.md', 'package.json', 'demo.html')} if os.path.isdir(code_dir) else set()
+        if f not in ('README.md', 'package.json', 'demo.html', 'lib.js')} if os.path.isdir(code_dir) else set()
 print('  missing:', sorted(ref - have) or 'none', '| never embedded:', sorted(have - ref) or 'none')
 problems += len(ref - have)
 
