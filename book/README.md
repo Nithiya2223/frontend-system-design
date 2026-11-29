@@ -91,3 +91,6 @@ The script refuses to run if the real dependencies are installed.
 - `mermaid/dist/mermaid.min.js` is assumed to exist in Mermaid 11 (VERIFY after `npm install`). The `flowchart.htmlLabels` option may print a deprecation notice in newer Mermaid versions.
 - The page numbers in the table of contents and the header index are read from the PDF itself and re-checked. They are only valid for the PDF they were built in.
 - PDF previews are committed to git. Each commit adds several MB, so consider deleting them from the repository once the real PDFs can be built.
+
+## Chapter 3 (Performance)
+Source: `src/chapters/03-performance.html`. Runnable examples: `code/03-performance/` (see its README). Browser demos need Playwright (`npm install` there). Preview PDFs without rendered diagrams: `output/PREVIEW-Chapter-03-performance-NO-DIAGRAMS.pdf` and `output/PREVIEW-Frontend-System-Design-Book-NO-DIAGRAMS.pdf`. The real PDFs (`Chapter-03-performance.pdf`, `Frontend-System-Design-Book.pdf`) need `npm install && npm run build` on a machine with npm access.

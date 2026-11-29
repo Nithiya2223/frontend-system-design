@@ -61,3 +61,41 @@ Browser support (Trusted Types, Partitioned cookies, auto-upgrade of passive mix
 - Executed successfully: same-origin, encode-output, csp-nonce-server, schema-validate, upload-check, csrf-token, cors-config, postmessage-handler, pkce, jwt-demo, refresh-rotation, login-cookie, safe-redirect, prototype-pollution, sri-hash, ssrf-safe-fetch, eval-vs-safe, safe-path-and-exec, consent-gate, permissions-policy, scan-secrets, check-headers, and demo-app/selftest.js (12 attack-and-defense checks, all passing).
 - Syntax-checked only (need a browser or `npm install`): dom-xss, trusted-types, dompurify-usage, helmet-setup, csrf-express, iframe-sandbox.html. Configuration examples (dependabot.yml, renovate.json, ci-hardening.yml) were not run.
 - Inline snippets in the chapter text (React, Angular, Zod, node-postgres, `tls.connect`, `ws` verifyClient, `window.open`) were not run.
+
+## Chapter 3: Performance
+
+All prose, code and diagrams are original. Facts below were read from the pages listed (search snippets or pages opened in the sandbox on 2026-11-18). Content was paraphrased. Figures from case studies are self-reported by the companies and mostly correlational.
+
+### Facts and where they come from
+| Fact in the chapter | Source (VERIFY before quoting in writing) |
+|---|---|
+| Core Web Vitals thresholds (LCP 2.5 s / 4 s, INP 200 / 500 ms, CLS 0.1 / 0.25, p75, mobile and desktop apart) | web.dev/articles/vitals and the per-metric pages |
+| INP replaced FID as a Core Web Vital on 12 March 2024; Chrome tooling FID support ended after 9 September 2024 | web.dev announcements on INP |
+| FCP 1.8 / 3.0 s, TTFB 0.8 / 1.8 s | web.dev metric pages |
+| TBT 200 / 600 ms, Speed Index 3.4 / 5.8 s, TTI 3.8 / 7.3 s, Lighthouse weights (TBT 30, LCP 25, CLS 25, FCP 10, SI 10) | Lighthouse scoring documentation, mobile. Marked VERIFY in the text. Weights change between versions |
+| Vodafone: 31% better LCP, 8% more sales, A/B test | web.dev/case-studies/vodafone |
+| Rakuten 24: A/B test, +53.37% revenue per visitor, +33.13% conversion | web.dev/case-studies/rakuten |
+| redBus: INP work, about 7% more sales | web.dev/case-studies/redbus-inp |
+| "Milliseconds Make Millions" (Deloitte and Google): 0.1 s faster mobile, retail conversion +8.4%, AOV +9.2%, travel +10.1% | web.dev/case-studies/milliseconds-make-millions. Correlational |
+| Pinterest 2015 experiment (60% faster mobile landing page, 40% more mobile signups) | Pinterest Engineering blog, "Driving user growth with performance improvements". The SEO-traffic figure is second-hand and is hedged in the text |
+| The old "100 ms = 1% of revenue" claim | Flagged as unverified in the text, not relied on |
+
+### Concept credits for redrawn diagrams
+Every diagram was drawn again from scratch (Mermaid, inline SVG or a table). No image was copied or embedded. License status of the original figures was not checked, so none are reused. Each credit line in the chapter names the source of the idea.
+
+| Figure (chapter 3) | Idea taken from |
+|---|---|
+| Critical rendering path, load timeline, CWV thresholds, INP anatomy | web.dev Web Vitals and critical rendering path articles, Lighthouse docs |
+| Waterfall and flame chart reading | Chrome DevTools documentation (Network and Performance panels) |
+| Resource hint comparison | MDN and web.dev preload and preconnect guidance |
+| Service worker lifecycle and strategies | web.dev and MDN service worker guides, Workbox documentation |
+| CSR, SSR, streaming, islands, rendering timeline | patterns.dev, web.dev "Rendering on the Web", Astro documentation |
+| Rendering pipeline | web.dev rendering performance guidance |
+| Windowing | patterns.dev, react-window and Angular CDK documentation |
+
+### Items marked VERIFY in Chapter 3
+Lab metric thresholds and Lighthouse weights; Workbox API; 103 Early Hints and HTTP/3 adoption; Speculation Rules (Chromium only); `navigator.connection`; `scheduler.yield`, `requestIdleCallback`, `content-visibility`; `performance.measureUserAgentSpecificMemory`; Angular hydration, `@defer` and incremental hydration by version; resumability maturity; crawler behaviour for CSR and streamed pages; web-vitals library API (v5); all external reading links.
+
+### Code verification for Chapter 3 (Node 22, Playwright with Chromium, sandbox without network)
+Ran and produced the numbers quoted: critical-path, impact-calculator, p75-thresholds, rum-collector, bundle-budget, observe-vitals, text-waterfall, compression-js-css, code-splitting, script-loading, image-formats, lazy-images, layout-shift, cache-policies, swr-cache, sw-strategies, h2-multiplexing, resource-hints, parallel-requests, rendering-patterns, layout-thrashing, compositor-animation, debounce-throttle, virtual-list, worker-offload, memory-leak, metric-triage. Delays are simulated on localhost, so absolute numbers are small and only direction and ratios carry over.
+Syntax-checked only: service-worker-offline.js, network-aware.js, web-vitals-client.js (needs `npm install`), lighthouserc.json.

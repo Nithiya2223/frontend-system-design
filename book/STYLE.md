@@ -89,3 +89,11 @@ Do all of these before reporting a chapter finished.
 6. `src/chapters.json` shows the chapter as `done`.
 7. If real Mermaid and highlight.js could not be installed, say so plainly: the PDFs are previews, and diagram syntax and size are unverified.
 8. After a build, `tools/verify-toc.py` must report 0 mismatches. Never regenerate a chapter section from a script and paste it over the file. The chapter HTML is the only source of truth.
+
+## Additions from Chapter 3
+- **Per-topic interview questions.** End each topic with `<h5 class="qhead">Most Asked Interview Questions</h5>` (not in the TOC), then `<div class="qa">` blocks, numbering restarting at Q1. Each answer is 200 to 340 words and includes a "Follow-ups interviewers ask" `<ul class="followups">`.
+- **Scenario questions** use `<div class="scenario"><h3 class="q">S1. ...</h3><div class="answer">` with a short outline, so the answer-length check does not apply.
+- **Hand-drawn figures** (timelines) use `<svg class="fig" viewBox="0 0 600 H">` with hatch patterns for black and white, and white text needs an inline `style="fill:#fff"`.
+- **Concept credit.** When a diagram idea comes from a public source, add `<p class="credit">Concept: ...; redrawn from scratch, no image copied.</p>` after the figcaption, and list it in `SOURCES.md`. Do not embed images unless the license is clearly CC BY, CC BY-SA or public domain.
+- **Wide fan-outs** in flowcharts use `flowchart LR` and short labels, so text stays at 8 pt or more.
+- **Long code lines.** A code file of 30 lines or fewer must also fit on one printed page after wrapping, so keep lines under about 100 characters.
