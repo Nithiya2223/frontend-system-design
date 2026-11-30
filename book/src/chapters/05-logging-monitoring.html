@@ -1,0 +1,412 @@
+<h1>Chapter 5: Logging and Monitoring</h1>
+
+<h2 class="part">Chapter at a glance</h2>
+
+<ol>
+  <li>Your code runs on <strong>devices, browsers and networks you do not control</strong>. A bug that never appears on your machine can break checkout for thousands of users. Logging and monitoring are how you find out.</li>
+  <li>The loop is <strong>detect, alert, diagnose, fix, learn</strong>. Each step needs data you must have collected <em>before</em> the incident: errors with context, metrics, traces and a way to tell a release from the one before it.</li>
+  <li>Collect <strong>structured, sampled, redacted</strong> events. Send them in <strong>batches</strong> and make them survive page unload. Add a <strong>release</strong>, a <strong>session</strong> and a <strong>trace id</strong> to every one.</li>
+  <li>Alert on <strong>symptoms users feel</strong> (error rate, crash-free sessions, failed checkouts, slow pages), tied to an <strong>SLO</strong>, with a runbook. Too many alerts are as bad as none.</li>
+  <li>In an incident, <strong>stop the damage first</strong> (feature flag, rollback, staged rollout), then fix properly, then write a blameless post-mortem that closes the gap in detection.</li>
+</ol>
+
+<table>
+  <caption>Key terms</caption>
+  <thead><tr><th>Term</th><th>Meaning in one line</th></tr></thead>
+  <tbody>
+    <tr><td>Observability</td><td>How well you can explain what the system is doing from the data it emits, including questions you did not plan for.</td></tr>
+    <tr><td>Log, metric, trace</td><td>An event with details / a number over time / the path of one request across services.</td></tr>
+    <tr><td>RUM</td><td>Real user monitoring: measurements taken in real users' browsers.</td></tr>
+    <tr><td>Source map</td><td>A file that maps minified code back to the original source, so stack traces are readable.</td></tr>
+    <tr><td>Breadcrumbs</td><td>The last few actions before an error, attached to the error report.</td></tr>
+    <tr><td>SLI, SLO, SLA</td><td>A measured indicator / the target for it / the contract with consequences if it is missed.</td></tr>
+    <tr><td>Error budget</td><td>The amount of failure the SLO allows. Spending it faster than planned triggers action.</td></tr>
+    <tr><td>MTTD, MTTR</td><td>Mean time to detect / to recover. The two numbers a good setup improves.</td></tr>
+    <tr><td>Trace id</td><td>An identifier that ties together everything one request caused, from the click to the database.</td></tr>
+  </tbody>
+</table>
+
+<aside class="callout key-idea">
+  <p>Every example in this chapter has a runnable script. Node-only scripts are exact. Browser scripts drive headless Chromium on a local server, so treat their timings as direction. Performance metrics and Web Vitals are covered in Chapter 3 (<a class="secref" href="#s3-monitoring"></a>) and this chapter links to them and does not repeat them. Security rules for what must never be logged connect to Chapter 2.</p>
+</aside>
+
+<h2 class="part newpage">Core concepts</h2>
+
+<!-- ======================================================================= 5.1 -->
+<h2 id="s5-intro">Introduction: why you need to see production</h2>
+<p class="overview">This topic explains why logging and monitoring are part of a frontend system design answer, what goes wrong in production that you cannot see from your own machine, and the mindset that organises everything else in the chapter: detect, alert, diagnose, fix, learn.</p>
+
+<h3 id="s5-why">Why it comes up in interviews</h3>
+<p>
+  A system design answer that ends at "and it is deployed" is incomplete, because a deployed system is only the start of its life. Interviewers ask about observability to find out whether you have <strong>run software in production</strong>: whether you know that things break, how you would learn about it, and what you would do next. The questions are usually not about a tool. They test whether you can reason from a symptom ("users report a blank page") to data you would need ("errors by release and route") to an action ("roll back, then fix"). <a class="figref" href="#f5-prompts"></a> lists common prompts and what each one tests.
+</p>
+<figure class="diagram" id="f5-prompts">
+  <table class="stack">
+    <thead><tr><th>Typical prompt</th><th>What it is really testing</th></tr></thead>
+    <tbody>
+      <tr><td>"How would you know the new release is broken?"</td><td>Release tagging, error rate by release, staged rollout and automatic halts</td></tr>
+      <tr><td>"Users report a blank page. What do you do?"</td><td>A method: scope it, find the change, mitigate first, then diagnose</td></tr>
+      <tr><td>"How do you log errors from the browser?"</td><td>Global handlers, source maps, batching, delivery on unload, privacy</td></tr>
+      <tr><td>"What would you alert on?"</td><td>Symptoms and SLOs, not causes. Avoiding alert fatigue</td></tr>
+      <tr><td>"Design the logging for this app"</td><td>An event schema, sampling, transport, ingestion, dashboards and cost</td></tr>
+      <tr><td>"How do you debug a slow request?"</td><td>Trace ids and distributed tracing across the UI and services</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Common observability prompts in a frontend design interview, and the skill each one tests</figcaption>
+</figure>
+<p>
+  The business case is simple. A backend team has server logs and a dashboard for every machine. The frontend runs in a hundred thousand browsers, and without telemetry the only signal is a support ticket, which arrives hours late and says "it does not work". Good observability turns that into a graph, a stack trace and a release number within minutes.
+</p>
+
+<h3 id="s5-blind">What you cannot see on your own machine</h3>
+<p>
+  Your laptop is the best-case environment: a fast CPU, the latest Chrome, a fast network and no extensions. Production differs in ways that break code. <a class="figref" href="#f5-blind-table"></a> lists the main differences, what they cause, and how you would notice. The pattern is that each difference is invisible locally and obvious in data segmented by that dimension, which is why every event should carry browser, device, release, route and network information.
+</p>
+<figure class="diagram" id="f5-blind-table">
+  <table class="stack">
+    <thead><tr><th>What differs in production</th><th>What can go wrong</th><th>How you would see it</th></tr></thead>
+    <tbody>
+      <tr><td>Browsers and versions (an old Safari, a WebView)</td><td>A new API or syntax is missing, so the script fails to start</td><td>Errors grouped by browser and version</td></tr>
+      <tr><td>Low-end devices</td><td>Long tasks, out-of-memory crashes, janky scrolling</td><td>Interaction metrics and crash rate by device class</td></tr>
+      <tr><td>Slow, lossy or offline networks</td><td>Timeouts, partial loads, retries that pile up</td><td>Request duration and failure rate by connection type</td></tr>
+      <tr><td>Third-party scripts (ads, tags, chat)</td><td>A tag blocks the page, throws errors you do not own, or leaks data</td><td>Errors by script URL, long tasks attributed to third parties</td></tr>
+      <tr><td>Browser extensions and ad blockers</td><td>Blocked requests, injected scripts, "Script error." noise</td><td>Errors from extension URLs, and missing telemetry itself</td></tr>
+      <tr><td>Real data (huge carts, odd characters, old accounts)</td><td>Edge cases that test data never had</td><td>Errors by route with the data shape in context</td></tr>
+      <tr><td>Releases, caches and feature flags</td><td>Old JavaScript with a new API, a half-deployed version, one flag combination that breaks</td><td>Error rate by release and flag state</td></tr>
+      <tr><td>Time and region</td><td>A time zone bug, a CDN node problem in one country</td><td>Errors by region and time</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Differences between your machine and production, and the signal that reveals each</figcaption>
+</figure>
+<p>
+  One more thing you cannot see is <strong>silence</strong>. If a script fails to load, it also fails to report that it failed. A page that renders blank and sends no telemetry looks, on a dashboard, like a quiet day. So observability includes <em>absence</em> checks: a rise in sessions with no events, a fall in a business metric such as orders per minute, and a synthetic check that loads the page from outside (<a class="secref" href="#s5-what-alert"></a>).
+</p>
+
+<h3 id="s5-mindset">The observability mindset: detect, alert, diagnose, fix, learn</h3>
+<p>
+  Treat production as a loop and not as a finish line (<a class="figref" href="#f5-loop"></a>). <strong>Detect</strong>: data shows something changed. <strong>Alert</strong>: the right person is told, quickly, with enough context to act. <strong>Diagnose</strong>: logs, traces and replay narrow the cause. <strong>Fix</strong>: stop the damage first, then repair. <strong>Learn</strong>: a post-mortem finds why it was not caught earlier, and the lesson turns into a test, a better alert or a safer rollout. Each step has a cost in time, and the targets are to shorten the <strong>time to detect</strong> (MTTD) and the <strong>time to recover</strong> (MTTR).
+</p>
+<figure class="diagram" id="f5-loop">
+  <pre class="mermaid">
+flowchart TB
+  D["Detect: data shows a change"] -->|"a limit is crossed"| A["Alert: tell the right person"]
+  A -->|"with context and a runbook"| G["Diagnose: find the cause"]
+  G -->|"logs, traces, replay"| F["Fix: mitigate, then repair"]
+  F -->|"verify with data"| L["Learn: post-mortem"]
+  L -->|"better tests, alerts, rollouts"| D
+  </pre>
+  <figcaption>The observability loop: detect, alert, diagnose, fix, learn</figcaption>
+  <p class="credit">Concept: the monitoring and incident cycle described in Google's Site Reliability Engineering book ("Monitoring Distributed Systems" and "Postmortem Culture"). Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The chapter follows the loop. Topics 5.2 to 5.4 build the <em>data</em> (logs, errors, telemetry). Topic 5.5 compares the tools that store and show it. Topic 5.6 covers detecting and alerting, topic 5.7 diagnosing and fixing, and topic 5.8 puts it all into a design answer. The most common mistake is to build the later steps without the first: dashboards over data that has no release or route in it cannot answer the question that matters in an incident, which is <em>what changed</em>.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Why does a frontend need logging and monitoring at all? We test before release.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Tests run in a few environments with known data. Production has thousands of device, browser, network and data combinations, plus third-party scripts and extensions, and some failures only appear there. Monitoring is how you see them.</p>
+<ul>
+  <li><strong>Unknown unknowns:</strong> an old WebView, a time zone bug, an ad-blocker that removes a script, a rare cart size. No test list covers these.</li>
+  <li><strong>Silent failure:</strong> a user whose page breaks usually leaves and does not report it. Without telemetry the cost is invisible.</li>
+  <li><strong>Change:</strong> every release, flag and third-party update can break something that passed yesterday.</li>
+  <li><strong>Speed of recovery:</strong> the goal is not zero bugs but a short time to detect and recover.</li>
+</ul>
+<p><strong>What I collect.</strong> Errors with release, route, browser and breadcrumbs. Performance (Chapter 3). API failures with request ids. A few business events, such as checkout started and completed. All with sampling, redaction and a release tag.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is monitoring a replacement for testing? (No. Tests prevent known problems, monitoring finds the rest and limits the damage.)</li>
+  <li>What would you do first on an app with no telemetry? (Add global error capture with release tags, then key business events.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What can go wrong in production that you will not see on your own machine?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Differences in browsers, devices, networks, third-party code, real data and release state. Each one can break a feature that works locally.</p>
+<ul>
+  <li><strong>Browsers:</strong> an older version lacks an API or syntax, so the bundle fails to run. Transpile for your support matrix and test it.</li>
+  <li><strong>Devices:</strong> low memory and slow CPUs cause long tasks and crashes.</li>
+  <li><strong>Networks:</strong> slow or flaky connections cause timeouts, half-loaded pages and retry storms.</li>
+  <li><strong>Third parties and extensions:</strong> tags can block rendering or throw errors, and extensions inject code or block requests.</li>
+  <li><strong>Data:</strong> huge, empty or unusual values that fixtures never had.</li>
+  <li><strong>Release state:</strong> a cached old script with a new API, a flag combination nobody tested.</li>
+</ul>
+<p><strong>The point.</strong> Every one is only visible when events are segmented by that dimension, so each event carries release, browser, device class, route and flag state. I also watch for <em>silence</em>: a page that fails to load sends no error, so I track sessions without events and business metrics such as orders per minute.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you debug an error you cannot reproduce? (Breadcrumbs, session replay, the device and flag context, and a canary on that browser.)</li>
+  <li>How do you catch "script failed to load"? (A synthetic check, and a server-side count of page loads against client events.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. Describe the observability loop and the metrics for how well it works.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Detect, alert, diagnose, fix, learn, repeated for every incident. It is measured by how fast you detect and recover.</p>
+<ul>
+  <li><strong>Detect:</strong> data shows a change, from error rates, metrics or user reports. Good setups find it before users complain.</li>
+  <li><strong>Alert:</strong> the right person is told, with context and a runbook, and not buried in noise.</li>
+  <li><strong>Diagnose:</strong> logs, traces, release comparison and replay narrow the cause.</li>
+  <li><strong>Fix:</strong> mitigate first (kill switch, rollback), then repair and verify with the same data.</li>
+  <li><strong>Learn:</strong> a blameless post-mortem, and an action that closes the gap, such as a test or an alert.</li>
+</ul>
+<p><strong>Measures.</strong> Mean time to detect, mean time to recover, how many incidents users reported before the team knew, the share of alerts that needed action, and how often the same cause returns. Falling MTTD and MTTR with fewer repeat incidents is the sign that the loop works.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Which step is most often skipped? (Learn. Without it, the same incident returns.)</li>
+  <li>What improves MTTD most cheaply? (Error rate by release with an alert, and a staged rollout.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 5.2 -->
+<h2 id="s5-overview">Logging and monitoring overview</h2>
+<p class="overview">This topic defines the terms, introduces the three pillars of observability, and then covers the practical rules of frontend logging: what to log, levels, structured events, context, sampling, privacy and cost. Performance monitoring and Web Vitals are in Chapter 3 and are only linked here.</p>
+
+<h3 id="s5-vs">Logging, monitoring and observability</h3>
+<p>
+  <strong>Logging</strong> records individual events as they happen: "payment failed for this request". <strong>Monitoring</strong> watches known measurements over time and alerts when they go wrong: "the payment failure rate is 4%". <strong>Observability</strong> is a property of the system: how well you can work out its internal state from the data it emits, including for failures you did not predict. Monitoring answers questions you knew to ask. Observability lets you ask a new question during an incident, such as "is this only on Safari 16 users with the new checkout flag?", without shipping new code first. <a class="figref" href="#f5-three-terms"></a> compares them.
+</p>
+<figure class="diagram" id="f5-three-terms">
+  <table class="stack">
+    <thead><tr><th></th><th>Logging</th><th>Monitoring</th><th>Observability</th></tr></thead>
+    <tbody>
+      <tr><td>Question</td><td>What happened here?</td><td>Is it healthy right now?</td><td>Why is it behaving this way?</td></tr>
+      <tr><td>Data</td><td>Events with details</td><td>Aggregated numbers over time</td><td>Logs, metrics and traces together, with rich context</td></tr>
+      <tr><td>Planned or open-ended</td><td>Planned fields</td><td>Planned thresholds</td><td>Open-ended exploration</td></tr>
+      <tr><td>Output</td><td>A searchable record</td><td>Dashboards and alerts</td><td>The ability to slice by any dimension</td></tr>
+      <tr><td>Fails when</td><td>Too noisy or missing context</td><td>Only known failures are checked</td><td>Events lack the fields to ask the question</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Logging, monitoring and observability compared</figcaption>
+</figure>
+
+<h3 id="s5-pillars">The three pillars: logs, metrics and traces</h3>
+<p>
+  Observability data comes in three shapes, usually called the <strong>three pillars</strong> (<a class="figref" href="#f5-pillars"></a>). <strong>Logs</strong> are timestamped events with detail, good for "what exactly happened". <strong>Metrics</strong> are numbers aggregated over time, such as an error count per minute, cheap to store and fast to chart, and the basis of alerts. <strong>Traces</strong> follow one request across components, as a tree of timed <em>spans</em>, and show where the time or the failure was. The pillars complement each other: a metric tells you something is wrong, a trace shows where, and a log shows why.
+</p>
+<figure class="diagram" id="f5-pillars">
+  <pre class="mermaid">
+flowchart LR
+  Q1["How often, how many?"] -->|"answered by"| M["Metrics"]
+  Q2["What exactly happened?"] -->|"answered by"| L["Logs"]
+  Q3["Where did the time or failure occur?"] -->|"answered by"| T["Traces"]
+  M -->|"spike: look at"| L
+  L -->|"request id: follow"| T
+  </pre>
+  <figcaption>The three pillars of observability and the question each one answers</figcaption>
+  <p class="credit">Concept: the logs, metrics and traces signals described in the OpenTelemetry documentation and in Google's SRE book. Redrawn from scratch, no image copied.</p>
+</figure>
+<figure class="diagram" id="f5-pillars-table">
+  <table class="stack">
+    <thead><tr><th></th><th>Logs</th><th>Metrics</th><th>Traces</th></tr></thead>
+    <tbody>
+      <tr><td>Shape</td><td>Event with fields</td><td>A number with labels, over time</td><td>A tree of timed spans for one request</td></tr>
+      <tr><td>Cost</td><td>High: grows with events</td><td>Low: grows with label combinations</td><td>Medium to high: usually sampled</td></tr>
+      <tr><td>Best for</td><td>Details and debugging</td><td>Dashboards and alerts</td><td>Finding the slow or failing step</td></tr>
+      <tr><td>Weakness</td><td>Hard to see trends, costly to search</td><td>No detail. High-cardinality labels explode cost</td><td>Needs propagation in every service</td></tr>
+      <tr><td>Frontend example</td><td>An error with its breadcrumbs</td><td>JavaScript errors per minute by release</td><td>A click to API to database trace</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The three pillars compared by shape, cost, strength and weakness</figcaption>
+</figure>
+<p>
+  Two more signals appear in frontend work. <strong>Events</strong> (analytics) record what users did, and <strong>session replay</strong> records what they saw. Both are covered with telemetry in <a class="secref" href="#s5-telemetry"></a>.
+</p>
+
+<h3 id="s5-what-to-log">What to log on the frontend</h3>
+<p>
+  Log what you would need to answer a question during an incident, and nothing more. <a class="figref" href="#f5-what-to-log"></a> lists the usual categories. A rule that works: for each log line, name the <em>decision</em> it supports. If no decision depends on it, it is noise that costs money.
+</p>
+<figure class="diagram" id="f5-what-to-log">
+  <table class="stack">
+    <thead><tr><th>Category</th><th>Examples</th><th>Decision it supports</th></tr></thead>
+    <tbody>
+      <tr><td>Errors</td><td>Uncaught exceptions, rejected promises, boundary catches, failed resources</td><td>Is a release broken? Which bug first?</td></tr>
+      <tr><td>API and network failures</td><td>Status, URL pattern, duration, request id, retry count</td><td>Backend problem or client problem? Which endpoint?</td></tr>
+      <tr><td>User actions (breadcrumbs, key events)</td><td>Route changes, clicks on key controls, checkout steps</td><td>How did the user reach the error? Where do they drop off?</td></tr>
+      <tr><td>Performance data</td><td>LCP, INP, CLS, long tasks, slow requests (see Chapter 3, <a class="secref" href="#s3-monitoring"></a>)</td><td>Did the release slow the page for some users?</td></tr>
+      <tr><td>Feature-flag state</td><td>Flags and variants active in the session</td><td>Does the bug only happen with one flag combination?</td></tr>
+      <tr><td>Environment</td><td>Release, browser, OS, device class, viewport, connection type, locale</td><td>Which segment is affected?</td></tr>
+      <tr><td>Business events</td><td>Checkout started, payment completed, search without results</td><td>Is the business metric dropping, even if no error is thrown?</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What to log on the frontend, with examples and the decision each category supports</figcaption>
+</figure>
+<p>
+  The last category matters because many serious failures throw no error. A button whose click handler is never attached produces no exception, only a drop in "checkout started". The what-never-to-log table at the end of the chapter is the other half of this list.
+</p>
+
+<h3 id="s5-levels">Log levels and structured logging</h3>
+<p>
+  <strong>Levels</strong> say how important a message is, so that you can filter by it and send only some to the server. A common set: <code>debug</code> (developer detail, off in production), <code>info</code> (normal milestones), <code>warn</code> (something unexpected that was handled) and <code>error</code> (something failed). <strong>Structured logging</strong> means each log is an object with named fields (<code>{ level, message, route, status }</code>), usually JSON, not a sentence in which the values are buried. Structured logs can be filtered, grouped and counted by any field, which is exactly what you need in an incident, while free text can only be searched. <a class="figref" href="#f5-levels"></a> shows the levels.
+</p>
+<figure class="diagram" id="f5-levels">
+  <table class="stack">
+    <thead><tr><th>Level</th><th>Use for</th><th>Send to the server in production?</th></tr></thead>
+    <tbody>
+      <tr><td><code>debug</code></td><td>Detail for developers: state dumps, timings</td><td>No. Console only, or behind a debug flag for one user</td></tr>
+      <tr><td><code>info</code></td><td>Milestones: route change, checkout started</td><td>Sampled, or as breadcrumbs attached to errors</td></tr>
+      <tr><td><code>warn</code></td><td>Handled but unexpected: a retry, a fallback, a deprecated path</td><td>Yes, aggregated, with a count</td></tr>
+      <tr><td><code>error</code></td><td>A failure the user may notice</td><td>Always (de-duplicated and rate limited)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Log levels and what to send to the server at each level</figcaption>
+</figure>
+<p>
+  The script builds a small logger with levels, shared context, redaction and sampling. The first line it prints is a JSON object with the message, the app, release, session, route and browser, and the personal data already replaced. Building on a structure like this means you can later ask "show errors for route <code>/checkout</code> in release <code>2026.11.3</code> on Chrome 131" with a filter, not a text search.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/structured-logger.js"></code></pre>
+
+<h3 id="s5-context">Log context: who, where and which version</h3>
+<p>
+  A log without context says <em>what</em> but not <em>to whom, where or in which version</em>, and context is what turns a log into a diagnosis. Attach a fixed set of fields once (the logger above merges them into every line) and add event-specific fields per call. <a class="figref" href="#f5-context"></a> lists the fields worth carrying. Keep identifiers <strong>opaque</strong>: a session id and a hashed user id let you follow one person's journey without storing who they are.
+</p>
+<figure class="diagram" id="f5-context">
+  <table class="stack">
+    <thead><tr><th>Field</th><th>Example</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Release or build id</td><td><code>2026.11.3</code>, commit hash</td><td>Compare error rates before and after a deploy, and find the source map</td></tr>
+      <tr><td>Environment</td><td><code>production</code>, <code>staging</code></td><td>Keep test noise out of production dashboards</td></tr>
+      <tr><td>Session id</td><td>Random per visit</td><td>Follow one visit. Count affected sessions, not just events</td></tr>
+      <tr><td>User id (opaque)</td><td>Hashed or internal id</td><td>Count affected users, and find all reports from one account (never an email)</td></tr>
+      <tr><td>Route or page</td><td><code>/checkout</code>, as a pattern, not a full URL with ids</td><td>Find which screen breaks</td></tr>
+      <tr><td>Browser, OS, device class</td><td>Chrome 131, Android, low-end</td><td>Find segment-specific bugs</td></tr>
+      <tr><td>Connection and locale</td><td><code>4g</code>, <code>ta-IN</code></td><td>Find network and language bugs</td></tr>
+      <tr><td>Feature flags and variants</td><td><code>new-checkout:on</code></td><td>Find bugs that need one flag combination</td></tr>
+      <tr><td>Trace id</td><td>W3C trace id</td><td>Join the browser event to backend logs (<a class="secref" href="#s5-tracing"></a>)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Context fields to attach to every log event, and the question each one answers</figcaption>
+</figure>
+<p>
+  Keep <strong>cardinality</strong> in mind. A field with a few values (release, browser family) is cheap to group by. A field with a unique value per event (a full URL with an id, a timestamp in a label) makes metrics explode in cost, and is fine in a log line but not as a metric label.
+</p>
+
+<h3 id="s5-sampling">Sampling: keeping the signal at a fraction of the volume</h3>
+<p>
+  Sending every event from every user is rarely affordable or useful. <strong>Sampling</strong> keeps a fraction. The choice of <em>what to sample by</em> decides whether the data is still useful (<a class="figref" href="#f5-sampling"></a>). Sampling each event at random keeps about 10% of the events but destroys every session: you see scattered fragments and almost no complete story. Sampling by <strong>session</strong> (decide once per visit, from a hash of the session id) keeps whole sessions, so replay and funnels still work. And <strong>errors should be kept at 100%</strong> or close, because they are rare and valuable.
+</p>
+<figure class="diagram" id="f5-sampling">
+  <table class="stack">
+    <thead><tr><th>Method</th><th>How</th><th>Strength</th><th>Weakness</th></tr></thead>
+    <tbody>
+      <tr><td>Random per event</td><td>Keep each event with probability p</td><td>Simple, unbiased counts</td><td>Breaks sessions and traces into fragments</td></tr>
+      <tr><td>Per session (head-based)</td><td>Hash the session id, keep if under p</td><td>Whole sessions, consistent across events</td><td>Rare errors may fall in the dropped sessions</td></tr>
+      <tr><td>Per session plus always keep errors</td><td>As above, and an error forces its session to be kept</td><td>Complete sessions and every error</td><td>The kept error sessions can be incomplete before the error</td></tr>
+      <tr><td>Tail-based (on the server)</td><td>Collect everything, decide after seeing the whole trace</td><td>Keeps slow and failed traces</td><td>Needs a collector with buffering. More cost and complexity</td></tr>
+      <tr><td>Level-based</td><td>Keep all errors, sample info, drop debug</td><td>Cheap and predictable</td><td>Needs per-level rates tuned over time</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Sampling methods compared</figcaption>
+</figure>
+<p>
+  The script runs 2,000 sessions through three strategies, each keeping about 10% of events. Random per-event sampling left no complete sessions at all (1,475 broken ones) and showed an error in only 44 of 58 error sessions, with scattered pieces. Per-session sampling kept 187 whole sessions, but saw errors in only 5 of the 58 sessions that had them. Per-session sampling that always keeps errors kept 240 whole sessions and every one of the 58 error sessions, with 11.8% of the events. Remember to record the <strong>sampling rate</strong> with the event, so counts can be scaled back up on the dashboard.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/sampling.js"></code></pre>
+
+<h3 id="s5-privacy">Privacy and PII redaction</h3>
+<p>
+  Logs are copied to servers, vendors, laptops and backups, and they live for months, so <strong>personal data in logs is a liability</strong>: a breach of the logging system becomes a breach of users' data, and laws such as GDPR apply to log data as they do to a database (see <a class="secref" href="#s2-compliance"></a>). The rule is <strong>do not collect it in the first place</strong>, and redact what slips through. <a class="figref" href="#f5-redaction"></a> shows the layers of defence. The logger above removes secrets by key name (<code>password</code>, <code>token</code>, <code>card</code>) and by pattern in text (emails, card-like numbers, JSON Web Tokens), which catches a value that appears inside a message. Redaction should run <strong>in the client, before sending</strong>, because once data has left the browser you no longer control where it goes.
+</p>
+<figure class="diagram" id="f5-redaction">
+  <pre class="mermaid">
+flowchart TB
+  E["Event is created"] -->|"1"| A["Allowlist: log only named fields"]
+  A -->|"2"| K["Drop sensitive keys: password, token, card"]
+  K -->|"3"| P["Scan text for emails, card numbers, tokens"]
+  P -->|"4"| U["Truncate long values, strip URL queries"]
+  U -->|"send"| S["Server, which scrubs again"]
+  </pre>
+  <figcaption>Layers of redaction applied before an event leaves the browser</figcaption>
+</figure>
+<p>
+  Practical rules. Prefer an <strong>allowlist</strong> of fields over a denylist: new fields stay out until someone decides they are safe. Strip query strings and fragments from URLs, because tokens and emails hide there. Never log request or response bodies by default. Use opaque ids for users. And apply the same rules to error messages, since an exception such as "Invalid email asha@example.com" carries the data in its text. The full list of what to avoid is at the end of the chapter, and the legal side (consent, retention, deletion) is in <a class="secref" href="#s5-consent"></a>.
+</p>
+
+<h3 id="s5-cost">Log volume and cost</h3>
+<p>
+  Telemetry is billed by volume, so design for it. The script estimates it: at 100,000 sessions a day and about 66 events a session (40 debug, 25 info, 1 warn) at about 330 bytes each, logging everything is about 2.2 GB a day. Dropping debug cuts that to 0.86 GB, and sampling info at 10% while keeping warnings and errors cuts it to about 0.12 GB, an 18-fold saving with the signal that matters intact. Storage is only part of the cost: ingestion, indexing, retention and the queries you run are billed too. <a class="figref" href="#f5-cost-levers"></a> lists the levers.
+</p>
+<figure class="diagram" id="f5-cost-levers">
+  <table class="stack">
+    <thead><tr><th>Lever</th><th>Effect</th><th>Risk</th></tr></thead>
+    <tbody>
+      <tr><td>Level filtering (no debug in production)</td><td>Removes the largest and least useful share</td><td>Lost detail when debugging a live problem. Allow a per-user debug switch</td></tr>
+      <tr><td>Sampling (by session, errors kept)</td><td>Cuts volume in proportion to the rate</td><td>Rare cases missed. Record the rate</td></tr>
+      <tr><td>Rate limits and de-duplication</td><td>One error loop cannot send millions of events</td><td>Count may be understated. Send a counter of suppressed events</td></tr>
+      <tr><td>Aggregate on the client</td><td>Send "this error happened 400 times" once</td><td>Loses per-event detail</td></tr>
+      <tr><td>Smaller events</td><td>Short field names, no large bodies or stacks repeated</td><td>Less context</td></tr>
+      <tr><td>Retention tiers</td><td>Keep detail for days, aggregates for months</td><td>Old incidents cannot be re-examined in detail</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Ways to control logging volume and cost</figcaption>
+</figure>
+<p>
+  The most dangerous cost event is a <strong>loop</strong>: an error thrown inside a render or a timer, repeated thousands of times per second per user. One bug can then send millions of events and bill you for it, or overload your own ingestion. Always rate limit the logger itself (at most N events per second and per error fingerprint), and never let a logging failure throw an error that is itself logged.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What is the difference between logging, monitoring and observability, and what are the three pillars?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Logging records events, monitoring watches known measurements and alerts on them, and observability is how well you can explain the system's behaviour from its data, including for questions you did not plan. The pillars are logs, metrics and traces.</p>
+<ul>
+  <li><strong>Logs:</strong> timestamped events with detail. They tell you what happened. Costly at volume.</li>
+  <li><strong>Metrics:</strong> numbers aggregated over time, such as errors per minute by release. Cheap, good for dashboards and alerts, but no detail.</li>
+  <li><strong>Traces:</strong> the path of one request across components as timed spans. They show where the time or failure was.</li>
+</ul>
+<p><strong>How they work together.</strong> A metric alert says error rate is up. A log shows the exception and its context. A trace, found by trace id, shows which backend call failed. Observability means events carry enough fields (release, route, browser, flag) that I can slice the data in a way I did not plan in advance.</p>
+<p><strong>Frontend additions.</strong> Product analytics events (what users did) and session replay (what they saw).</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Which pillar is most expensive? (Usually logs, since they grow with events. Traces are sampled.)</li>
+  <li>Why is high cardinality a problem for metrics? (Each label combination is a separate series, so unique values create millions.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What would you log on a frontend, and what context would you attach?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Errors, API and network failures, key user actions as breadcrumbs, performance data, feature-flag state and a few business events, each with release, session, route and environment context.</p>
+<ul>
+  <li><strong>Errors:</strong> uncaught exceptions, unhandled rejections, boundary catches and failed resources.</li>
+  <li><strong>API failures:</strong> status, URL pattern, duration, request id and retries. Not normal 404s.</li>
+  <li><strong>Actions:</strong> route changes and clicks on key controls, kept as breadcrumbs and not sent on their own.</li>
+  <li><strong>Performance:</strong> Web Vitals and long tasks, as in Chapter 3.</li>
+  <li><strong>Business events:</strong> checkout started and completed, so a failure that throws no error still shows as a drop.</li>
+</ul>
+<p><strong>Context.</strong> Release, environment, session id, an opaque user id, route pattern, browser, OS and device class, connection type, locale, active flags and a trace id.</p>
+<p><strong>Rules.</strong> Structured JSON, levels, no debug in production, sampling by session with all errors kept, redaction before sending, and a rate limit on the logger. For each log line I can name the decision it supports.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Would you log every click? (No. Keep them in a small buffer as breadcrumbs, attach the buffer to errors.)</li>
+  <li>How do you keep user ids safe? (Opaque or hashed ids, never emails, with a retention limit.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you keep logging from becoming a privacy problem or a cost problem?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Collect less, redact in the client, sample by session while keeping errors, and rate limit the logger. Treat logs as data under the same privacy rules as the database.</p>
+<ul>
+  <li><strong>Privacy:</strong> an allowlist of fields, drop sensitive keys, scan text for emails, card numbers and tokens, strip query strings from URLs, never log request bodies, use opaque ids, and set a retention period.</li>
+  <li><strong>Consent:</strong> analytics and replay only after consent where the law requires it, and error diagnostics designed to carry no personal data.</li>
+  <li><strong>Volume:</strong> no debug in production, sample info events by session, keep warnings and errors. In my estimate at 100,000 sessions a day this cut 2.2 GB to about 0.12 GB.</li>
+  <li><strong>Loops:</strong> rate limit per error fingerprint, so one bug cannot send millions of events.</li>
+  <li><strong>Tiering:</strong> detail for days, aggregates for months.</li>
+</ul>
+<p><strong>Trade-off.</strong> Less data means less to debug with, so I keep errors at 100% and allow a temporary debug mode for a single session.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is redacting on the server enough? (No. The data has already left the browser and passed through networks and proxies. Do it in the client and again on the server.)</li>
+  <li>How do you respond to a deletion request? (Opaque ids make it possible to find and delete one user's data.)</li>
+</ul>
+</div>
+</div>

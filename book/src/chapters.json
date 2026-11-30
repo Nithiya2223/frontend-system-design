@@ -24,21 +24,21 @@
       "title": "Database and Caching",
       "slug": "database-caching",
       "status": "done",
-      "note": "Covers client storage, HTTP and service worker caching, API caching, normalization and a state management introduction (4.12)."
+      "note": "Covers client storage, HTTP and service worker caching, API caching, normalization and a state management introduction (4.12). A separate State Management chapter is no longer planned: 4.12 covers it."
     },
     {
       "number": 5,
-      "title": "State Management",
-      "slug": "state-management",
-      "status": "planned",
-      "note": "Topic 4.12 already covers local, global, server and URL state, stores, selectors and persistence. Make this chapter library-level depth (Redux Toolkit, NgRx, signals, Zustand) or merge it."
+      "title": "Logging and Monitoring",
+      "slug": "logging-monitoring",
+      "status": "done",
+      "note": "Frontend observability: logs, error tracking, telemetry, tools, alerting, incident response."
     },
     {
       "number": 6,
       "title": "Rendering Patterns: CSR, SSR, SSG, ISR",
       "slug": "rendering-patterns",
       "status": "planned",
-      "note": "Chapter 3 topic 'Rendering Patterns' already compares CSR, SSR, SSG, ISR, streaming, islands and RSC. Make this chapter framework-specific implementation depth, or merge it."
+      "note": "Chapter 3 topic 'Rendering patterns' already compares CSR, SSR, SSG, ISR, streaming, islands and RSC. Make this chapter framework-specific implementation depth, or merge it."
     },
     {
       "number": 7,
@@ -60,9 +60,10 @@
     },
     {
       "number": 10,
-      "title": "Testing, Monitoring and Observability",
-      "slug": "testing-observability",
-      "status": "planned"
+      "title": "Testing and Quality",
+      "slug": "testing",
+      "status": "planned",
+      "note": "Monitoring and observability are now in Chapter 5, so this chapter covers testing only."
     },
     {
       "number": 11,
