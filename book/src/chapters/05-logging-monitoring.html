@@ -410,3 +410,552 @@ flowchart TB
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 5.3 -->
+<h2 id="s5-errors">Error tracking</h2>
+<p class="overview">Errors are the most valuable thing a frontend can report. This topic covers how to capture every kind of error in the browser, how React and Angular handle errors in components, how to treat failed API calls, how source maps make minified stack traces readable (without giving your source away), and how error trackers group events into issues and tie them to releases.</p>
+
+<h3 id="s5-global">Capturing errors: onerror, unhandledrejection and resource errors</h3>
+<p>
+  <code>try</code> and <code>catch</code> only protects the code inside it. Errors thrown anywhere else, in a timer, an event handler or an async function that nobody awaits, would only show up in the user's console, where nobody sees them. The browser offers <strong>global hooks</strong> that receive them (<a class="figref" href="#f5-error-sources"></a>). <code>window.onerror</code> (or an <code>error</code> event listener) receives uncaught exceptions. <code>unhandledrejection</code> receives promises that were rejected and never handled, which <code>onerror</code> does <em>not</em> see. A failed image, script or stylesheet raises an <code>error</code> event on that element, which <strong>does not bubble</strong>, so a listener must be registered in the capture phase to see it.
+</p>
+<figure class="diagram" id="f5-error-sources">
+  <table class="stack">
+    <thead><tr><th>Where the error comes from</th><th>What catches it</th></tr></thead>
+    <tbody>
+      <tr><td>Code inside <code>try</code> and <code>catch</code></td><td>Your own handler, which should report it if it matters</td></tr>
+      <tr><td>Uncaught exception in a timer, event handler or script</td><td><code>window.onerror</code> or <code>addEventListener('error')</code></td></tr>
+      <tr><td>Rejected promise with no <code>catch</code>, or an <code>async</code> function that throws</td><td><code>unhandledrejection</code></td></tr>
+      <tr><td>Image, script or stylesheet that fails to load</td><td>An <code>error</code> listener in the <strong>capture</strong> phase</td></tr>
+      <tr><td>Error while rendering a React component</td><td>A React error boundary</td></tr>
+      <tr><td>Error in an Angular template, zone task or rejection</td><td>Angular's <code>ErrorHandler</code></td></tr>
+      <tr><td>Failed <code>fetch</code> (network error or HTTP 500)</td><td>Your code. <code>fetch</code> only rejects when no response arrived</td></tr>
+      <tr><td>Content Security Policy violation</td><td>The <code>securitypolicyviolation</code> event, or a report endpoint</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Sources of frontend errors and the mechanism that catches each one</figcaption>
+</figure>
+<p>
+  The script installs all three hooks, then triggers a failed image, two rejected promises, an error in a timer, an error in a click handler and two errors from a script on another origin. All were reported, with one exception in quality. The cross-origin script that was loaded <em>without</em> the <code>crossorigin</code> attribute and without a CORS header arrived as <strong>"Script error."</strong> with no file, line or stack, because the browser hides details of errors from other origins for security. The same script served with <code>crossorigin="anonymous"</code> and an <code>Access-Control-Allow-Origin</code> header reported <code>cors.js:1</code> and a full stack. If you serve your JavaScript from a CDN, set both, or your most important errors will be unreadable. The same CORS rules as in Chapter 1 (<a class="secref" href="#sec-cors"></a>) apply.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/global-error-handler.js"></code></pre>
+<p>
+  Install the hooks <strong>first</strong>, in a tiny inline script, before the bundle: an error that happens while the bundle loads or starts is the one you most need. Guard the handler itself, so that an error inside it cannot trigger itself in a loop, and rate limit what it sends.
+</p>
+
+<h3 id="s5-frameworks">Error boundaries in React and ErrorHandler in Angular</h3>
+<p>
+  Frameworks add their own error paths, and the global hooks are not always enough. In <strong>React</strong>, an <strong>error boundary</strong> is a class component with <code>getDerivedStateFromError</code> (switch to a fallback UI) and <code>componentDidCatch</code> (report the error with the component stack). Without one, an error during rendering unmounts the whole tree, and the user sees a blank page. In <strong>Angular</strong>, you provide a custom <code>ErrorHandler</code>, which the framework calls for uncaught errors in templates, zone tasks and unhandled rejections, and add an <strong>HTTP interceptor</strong> to report failed requests in one place. <a class="figref" href="#f5-boundary"></a> shows what each catches.
+</p>
+<figure class="diagram" id="f5-boundary">
+  <table class="stack">
+    <thead><tr><th>Mechanism</th><th>Catches</th><th>Does not catch</th><th>Typical action</th></tr></thead>
+    <tbody>
+      <tr><td>React error boundary</td><td>Errors thrown while rendering children, in lifecycle methods and constructors</td><td>Event handlers, async code, timers, server rendering errors, the boundary itself</td><td>Show a fallback, report with the component stack</td></tr>
+      <tr><td>Angular <code>ErrorHandler</code></td><td>Uncaught errors in templates, change detection, zone-tracked tasks and unhandled rejections</td><td>Errors outside the Angular zone, and things already caught by your code</td><td>Report, keep the console output in development</td></tr>
+      <tr><td>Angular HTTP interceptor</td><td>Failed HTTP calls through <code>HttpClient</code></td><td>Calls made with raw <code>fetch</code></td><td>Report 5xx and network failures, not 4xx</td></tr>
+      <tr><td>Global handlers</td><td>Everything uncaught as a last resort</td><td>Nothing shown to the user. They only report</td><td>Report, no recovery</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What each framework mechanism catches, and what it misses</figcaption>
+</figure>
+<p>
+  The design point is <strong>granularity</strong>. A single boundary at the root means any bug blanks the whole page. Several small boundaries around independent parts (a recommendations widget, a chat panel) turn an error into a missing widget, with the rest of the page working and the checkout intact. The files show both frameworks: a reusable React boundary with a named fallback and a small-boundary layout, and an Angular handler with an interceptor that reports server and network failures but not ordinary 4xx responses. They need <code>npm install</code>, so they were not run here.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/ErrorBoundary.jsx"></code></pre>
+<pre><code class="language-typescript" data-src="05-logging-monitoring/angular-error-handler.ts"></code></pre>
+
+<h3 id="s5-api-errors">Handling API and network errors</h3>
+<p>
+  Failed requests are the most common error in a real app, and the browser makes them easy to mishandle. <code>fetch</code> rejects only when <em>no response</em> arrived (offline, DNS failure, connection reset, timeout when you set one). A <code>404</code> or <code>500</code> is a <strong>successful fetch</strong> with <code>response.ok === false</code>, and a <code>200</code> can carry a body that is not valid JSON. A good wrapper separates these cases (<a class="figref" href="#f5-api-flow"></a>), decides what to retry, and reports only what carries information.
+</p>
+<figure class="diagram" id="f5-api-flow">
+  <pre class="mermaid">
+flowchart TB
+  R["Request finished"] -->|"no response"| N["Network or timeout error"]
+  R -->|"response"| S{"Status?"}
+  S -->|"2xx but body is not valid"| B["Bad response"]
+  S -->|"4xx"| C["Client error: handle, do not report"]
+  S -->|"429"| L["Rate limited: wait Retry-After"]
+  S -->|"5xx"| V["Server error: retry if safe, report"]
+  N -->|"GET only"| T["Retry with backoff"]
+  V -->|"GET only"| T
+  </pre>
+  <figcaption>Classifying a failed request: what to retry and what to report</figcaption>
+</figure>
+<p>
+  The script classifies nine cases against a local server and prints each result. The ones that matter: a <code>404</code> was classified as a client error, retried zero times and <em>not reported</em>, because a missing item is normal behaviour. A <code>500</code> on a GET was retried twice with backoff, then reported once with the <code>X-Request-Id</code> from the response, which lets the backend team find the matching server log. A <code>503</code> twice and then success returned success after three attempts and reported nothing. A <code>200</code> with an HTML body was classified as a bad response. A timeout and a dropped connection were retried and reported as network errors. A failing <strong>POST was not retried</strong>, because repeating a non-idempotent request can create two orders (<a class="secref" href="#sec-retries"></a>). Retry rules are the same as in Chapter 1: exponential backoff with jitter, and only for safe or idempotent calls.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/api-error-handling.js"></code></pre>
+<p>
+  Report <strong>once per failed operation</strong>, not once per retry, include the request id, status, URL pattern (not the full URL with ids and tokens) and duration, and decide what the <em>user</em> sees separately from what you report: an error message with a retry button, not a silent failure.
+</p>
+
+<h3 id="s5-sourcemaps">Source maps: readable stack traces, kept private</h3>
+<p>
+  Production JavaScript is minified, so a stack frame reads <code>app.min.js:1:74</code>, which tells nobody anything. A <strong>source map</strong> is a file (<code>.map</code>) that records, for each position in the generated file, the original file, line and column. A tool reads it to translate a production stack trace back to <code>src/cart/total.js:5:5</code>. The script builds a small map by hand (the format is JSON with a base64 VLQ-encoded <code>mappings</code> string) and uses Node's reader to translate the frame. The original line, comment and all, came back.
+</p>
+<figure class="diagram" id="f5-sourcemap-flow">
+  <pre class="mermaid">
+flowchart TB
+  B["Build: minify and create .map files"] -->|"upload from CI, tagged with the release"| T["Error tracker"]
+  B -->|"deploy only the minified files"| C["CDN: app.min.js, no .map files"]
+  C -->|"runs in the browser"| E["Error: app.min.js line 1 column 74"]
+  E -->|"report with release"| T
+  T -->|"looks up the map for that release"| R["Readable frame: src/cart/total.js line 5"]
+  </pre>
+  <figcaption>The error tracking flow with source maps: upload the map to the tracker, keep it off the public server</figcaption>
+  <p class="credit">Concept: the source map upload and symbolication flow described in Sentry's source maps documentation and MDN's "Source map" reference. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  <strong>Keep the maps private.</strong> A source map usually contains your <em>full original source</em> (the <code>sourcesContent</code> field, 402 bytes in the toy example, megabytes in a real app), including comments and internal names. Serving it publicly lets anyone read your unminified code, which makes finding vulnerabilities easier (see the exposure of bundles in <a class="secref" href="#s2-never-trust"></a>). <a class="figref" href="#f5-sourcemap-options"></a> compares the ways to handle maps. The usual best practice is to upload maps to the error tracker from CI, keyed by the release, and <em>not</em> deploy them with the site.
+</p>
+<figure class="diagram" id="f5-sourcemap-options">
+  <table class="stack">
+    <thead><tr><th>Approach</th><th>How</th><th>Readable traces</th><th>Source exposed</th></tr></thead>
+    <tbody>
+      <tr><td>Upload to the tracker, do not deploy</td><td>CI uploads <code>.map</code> files by release, then deletes them from the build</td><td>Yes, in the tracker</td><td>No</td></tr>
+      <tr><td>Deploy maps publicly</td><td>The <code>sourceMappingURL</code> comment points to a public file</td><td>Yes, also in the browser's devtools</td><td>Yes, to everyone</td></tr>
+      <tr><td>Deploy maps behind authentication</td><td>Serve <code>.map</code> only to staff or from an internal host</td><td>For staff</td><td>No, if access is controlled</td></tr>
+      <tr><td>"Hidden" source maps</td><td>Generate maps but omit the <code>sourceMappingURL</code> comment from the bundle</td><td>In the tracker, if uploaded</td><td>No, if the files are not served</td></tr>
+      <tr><td>No maps</td><td>Minified traces only</td><td>No</td><td>No (minified code is still readable with effort)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Ways to handle source maps, by readability and source exposure</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/source-map-demo.js"></code></pre>
+<p>
+  The map must match the <strong>exact build</strong> that produced the error, which is why every event carries a <code>release</code> and the upload is tagged with the same release. A stack frame from an old release cached in a user's browser needs the old map, so keep maps for as long as old bundles can still be running (weeks).
+</p>
+
+<h3 id="s5-grouping">Grouping and de-duplicating errors</h3>
+<p>
+  One bug in front of 100,000 users produces 100,000 events. An error tracker groups them into one <strong>issue</strong> so that a person sees one item with a count, a list of affected users and a trend. The grouping key is a <strong>fingerprint</strong> built from the parts of an event that identify the bug and ignore the parts that vary (<a class="figref" href="#f5-fingerprint"></a>). Get this wrong in one direction and a single bug appears as nine issues, so that each looks small. Get it wrong in the other direction and unrelated bugs merge, so that a new one hides inside an old one.
+</p>
+<figure class="diagram" id="f5-fingerprint">
+  <table class="stack">
+    <thead><tr><th>Part of the event</th><th>In the fingerprint?</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Error type (<code>TypeError</code>)</td><td>Yes</td><td>A different type is a different bug</td></tr>
+      <tr><td>Message, with numbers, ids and quoted values replaced</td><td>Yes, normalised</td><td>"item 1042" and "item 1043" are the same bug</td></tr>
+      <tr><td>Top application stack frames (function and file)</td><td>Yes</td><td>The location is the strongest signal</td></tr>
+      <tr><td>Line and column numbers</td><td>No</td><td>They shift with every build</td></tr>
+      <tr><td>Hashes in file names (<code>cart.7be201.js</code>)</td><td>No, normalised</td><td>They change with every release</td></tr>
+      <tr><td>Library and extension frames</td><td>No</td><td>Not your code. Extension errors should be ignored</td></tr>
+      <tr><td>User, browser, time</td><td>No</td><td>These are filters on an issue, not parts of its identity</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What goes into an error fingerprint, and what is deliberately left out</figcaption>
+</figure>
+<p>
+  The script groups 712 raw events. The 400 <code>TypeError</code> events came from two releases, with different file hashes and different column numbers and with a different item id in each message. They became <strong>one</strong> issue showing 250 events in release 1.4.0 and 150 in 1.4.1. The 300 network errors with random ids in the URL became one issue. The 12 "Script error." events, whose only frame was a browser extension, became a third issue, which a real setup would ignore. So 712 events became three issues, and a person can see in the second column that the bug exists in both releases, which means it is <em>not</em> a regression from 1.4.1. The same script also shows <strong>breadcrumbs</strong>, covered next.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/error-grouping.js"></code></pre>
+<p>
+  Noise control belongs here too. Ignore known harmless errors (<code>ResizeObserver loop limit exceeded</code>, extension errors, <code>Script error.</code> from ad scripts), rate limit repeated events, and use <strong>issue states</strong> (new, ongoing, resolved, regressed) so that a fixed bug that returns raises a visible alarm.
+</p>
+
+<h3 id="s5-release-breadcrumbs">Release tagging and breadcrumbs</h3>
+<p>
+  Two pieces of context turn an error report into a diagnosis. <strong>Release tagging</strong> sets a <code>release</code> on every event, the same value used when uploading source maps. It answers "did this start with the last deploy?", lets the tracker mark an issue as a <em>regression</em> when a resolved issue returns in a later release, and lets you compare error rates between versions during a staged rollout (<a class="secref" href="#s5-mitigate"></a>). <strong>Breadcrumbs</strong> are a small buffer of what happened just before the error: route changes, clicks, console messages, API calls with their status. The buffer is a ring: the oldest entries fall off, so memory stays small. When an error happens, the buffer is attached to the report. <a class="figref" href="#f5-report-seq"></a> shows how it comes together.
+</p>
+<figure class="diagram" id="f5-report-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant U as User
+  participant S as SDK in the page
+  participant T as Error tracker
+  U->>S: Clicks, navigates, calls the API
+  Note over S: Keeps the last 20 as breadcrumbs
+  U->>S: An error is thrown
+  S->>S: Add release, route, browser, flags, breadcrumbs, then scrub
+  S->>T: Send the event, batched
+  T->>T: Fingerprint, group, find the release and map
+  T-->>U: No visible change. The team sees one issue with a trail
+  </pre>
+  <figcaption>From an error in the browser to an issue with a release and a trail of breadcrumbs</figcaption>
+</figure>
+<p>
+  In the script, six events happened and the buffer kept the last five, with an email address in an input event scrubbed to <code>[email]</code>. Scrub breadcrumbs as carefully as events, and do not record keystrokes at all: record that an input <em>changed</em>, not what it contains. The initialisation file shows these ideas in a vendor SDK: release and environment, an opaque user id, flag state as a tag, ignore rules for known noise and extensions, a <code>beforeSend</code> hook that removes personal data from the URL and user fields, and dropping input breadcrumbs. Option names follow the Sentry SDK and should be checked against current documentation, and other trackers offer equivalents.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/sentry-init.js"></code></pre>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. How do you capture all JavaScript errors in the browser, and what do global handlers miss?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Register <code>window.onerror</code> for uncaught exceptions, <code>unhandledrejection</code> for rejected promises, and a capture-phase <code>error</code> listener for failed resources. Add framework hooks for rendering errors, and wrap <code>fetch</code> for HTTP failures.</p>
+<ul>
+  <li><strong><code>onerror</code>:</strong> uncaught exceptions, including in timers and event handlers. It gives message, source, line, column and the error object.</li>
+  <li><strong><code>unhandledrejection</code>:</strong> promises that reject with no handler, including <code>async</code> functions that throw. <code>onerror</code> does not see these.</li>
+  <li><strong>Capture-phase <code>error</code>:</strong> failed images, scripts and styles. These events do not bubble.</li>
+  <li><strong>Frameworks:</strong> a React error boundary, Angular's <code>ErrorHandler</code>.</li>
+  <li><strong>HTTP:</strong> <code>fetch</code> resolves on a 500, so check <code>response.ok</code>.</li>
+</ul>
+<p><strong>What they miss.</strong> Errors that happen before the handlers are installed, so I install them first in a small inline script. Cross-origin scripts without <code>crossorigin</code> and CORS headers arrive as "Script error." with no stack. Handled errors that you swallowed in your own <code>catch</code>. And the silent case where the whole script never loads, which needs a synthetic check.</p>
+<p><strong>Safety.</strong> Guard against loops, rate limit, and never let the reporter throw.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why is there a "Script error." and how do you fix it? (Cross-origin protection. Serve scripts with a CORS header and use <code>crossorigin="anonymous"</code>.)</li>
+  <li>Does <code>try</code> and <code>catch</code> catch a rejected promise? (Only if you <code>await</code> it inside the <code>try</code>.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do error boundaries work in React, and what is the Angular equivalent?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A React error boundary is a class component that catches errors thrown while rendering its children, shows a fallback and reports the error. Angular provides a global <code>ErrorHandler</code> that you replace, plus an HTTP interceptor for request failures.</p>
+<ul>
+  <li><strong>React:</strong> <code>getDerivedStateFromError</code> sets the fallback state, <code>componentDidCatch</code> reports the error with the component stack. Without a boundary, a render error unmounts the whole tree and leaves a blank page.</li>
+  <li><strong>What it misses:</strong> errors in event handlers, async code, timers and server rendering. Those need <code>try</code> and <code>catch</code> or the global handlers.</li>
+  <li><strong>Granularity:</strong> several small boundaries around independent widgets, so a failing recommendations panel does not blank the checkout. A retry button resets the state.</li>
+  <li><strong>Angular:</strong> a class that implements <code>ErrorHandler</code>, provided in the app config, receives uncaught errors from templates, zone tasks and rejections. An interceptor reports 5xx and network failures and lets 4xx pass as normal flow.</li>
+</ul>
+<p><strong>Design point.</strong> The boundary is part of the user experience as much as of monitoring: it decides what the user sees when something breaks.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Can a boundary be a function component? (Not directly. A class is required, or a library wrapper such as <code>react-error-boundary</code>.)</li>
+  <li>How do you test a boundary? (Render a child that throws and assert the fallback and the report call.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. What are source maps, and how do you use them without exposing your source code?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A source map links positions in the minified file to the original files, lines and columns, so a production stack trace can be shown against the real source. I upload maps to the error tracker from CI and do not deploy them publicly.</p>
+<ul>
+  <li><strong>What it contains:</strong> a JSON with <code>sources</code>, <code>mappings</code> (VLQ-encoded) and usually <code>sourcesContent</code>, the complete original code, comments included.</li>
+  <li><strong>How it is used:</strong> an error arrives as <code>app.min.js:1:74</code> with a release. The tracker finds the map for that release and shows <code>src/cart/total.js:5:5</code>.</li>
+  <li><strong>The risk:</strong> a public map hands out your unminified code, which helps an attacker. Do not serve it.</li>
+  <li><strong>Practice:</strong> generate maps in the build, upload them tagged with the release, then delete them from the deployed output (or use "hidden" maps with no <code>sourceMappingURL</code> comment).</li>
+  <li><strong>Matching:</strong> the map must come from the same build, so tag both with the release id, and keep old maps while old bundles may still run.</li>
+</ul>
+<p><strong>Alternative.</strong> Maps behind authentication for internal debugging.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why is a minified bundle not a secret anyway? (It can be formatted and read. Maps only make it far easier.)</li>
+  <li>What if maps and bundle do not match? (Wrong lines are shown, so the release tag and an upload check in CI matter.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. How do you stop error tracking from drowning in noise, and how do you use releases?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Group events into issues with a good fingerprint, filter known noise, rate limit, and tag every event with a release so issues can be tied to a deploy.</p>
+<ul>
+  <li><strong>Fingerprinting:</strong> use the error type, a normalised message and the top application frames, and ignore line numbers, file hashes, users and times. In my test, 712 events became 3 issues.</li>
+  <li><strong>Filtering:</strong> ignore <code>ResizeObserver</code> loop messages, extension URLs and "Script error." from ad scripts. Allow-list your own domains.</li>
+  <li><strong>Rate limits:</strong> cap events per fingerprint per minute, so a loop sends a count, not millions of events.</li>
+  <li><strong>Release tags:</strong> the issue list shows when each issue first appeared and in which release. An issue that returns after being resolved is marked as a regression.</li>
+  <li><strong>Prioritise:</strong> sort by users affected, not event count. One user in a loop can send ten thousand events.</li>
+  <li><strong>Context:</strong> breadcrumbs, flag state and an opaque user id make an issue fixable.</li>
+</ul>
+<p><strong>In my example</strong> the main bug was present in both 1.4.0 and 1.4.1, so it was not a new regression, which changes the response.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Count or affected users: which do you alert on? (Users, since one broken client can repeat an error endlessly.)</li>
+  <li>How do you catch a regression? (An alert on a new issue in the latest release, and on a resolved issue that reappears.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 5.4 -->
+<h2 id="s5-telemetry">Telemetry</h2>
+<p class="overview">Telemetry is the data your application sends home about how it behaves. This topic follows that data from the browser to the dashboard, describes the kinds of telemetry (real user monitoring, events, custom metrics, session replay), shows how a trace id ties the UI to backend services, introduces OpenTelemetry, and then covers the part that most often goes wrong: reliable delivery, sampling, cost and consent.</p>
+
+<h3 id="s5-pipeline">The telemetry pipeline: collection, transport, storage, visualization</h3>
+<p>
+  Every telemetry system, from a vendor SDK to a custom one, has the same four stages (<a class="figref" href="#f5-pipeline"></a>). <strong>Collection</strong> happens in the browser: hooks capture errors, performance entries, events and logs, and add context. <strong>Transport</strong> moves them to a server in batches. <strong>Storage</strong> (after an ingestion service that validates and queues) keeps them in a log, metrics or trace database. <strong>Visualization</strong> turns them into dashboards, queries and alerts. Problems at each stage look different, so naming the stage helps debugging: missing data points at collection or transport, wrong numbers at ingestion, slow queries at storage.
+</p>
+<figure class="diagram" id="f5-pipeline">
+  <pre class="mermaid">
+flowchart LR
+  C["Collect in the browser"] -->|"batch, redact, sample"| T["Transport"]
+  T -->|"HTTPS to a collector"| I["Ingest: validate, limit, queue"]
+  I -->|"write"| S["Store: logs, metrics, traces"]
+  S -->|"query"| V["Dashboards and alerts"]
+  </pre>
+  <figcaption>The telemetry pipeline from the browser to a dashboard</figcaption>
+  <p class="credit">Concept: the instrument, export, collect and backend pipeline in the OpenTelemetry documentation. Redrawn from scratch, no image copied.</p>
+</figure>
+<figure class="diagram" id="f5-pipeline-table">
+  <table class="stack">
+    <thead><tr><th>Stage</th><th>Main decisions</th><th>Typical failure</th></tr></thead>
+    <tbody>
+      <tr><td>Collection</td><td>What to capture, the schema, redaction, sampling, a rate limit</td><td>A missing release tag, personal data captured, a loop of events</td></tr>
+      <tr><td>Transport</td><td>Batching, <code>sendBeacon</code> or <code>fetch</code> with <code>keepalive</code>, retries, a bounded queue</td><td>Events lost on page unload, ad blockers, offline users</td></tr>
+      <tr><td>Ingestion</td><td>Validation, authentication of the key, rate limits per client, de-duplication, enrichment</td><td>A flood from one client, bad data, double counting from retries</td></tr>
+      <tr><td>Storage</td><td>Which database for which signal, retention, indexing, cost</td><td>Expensive queries, cardinality explosions</td></tr>
+      <tr><td>Visualization</td><td>Dashboards, alerts, drill-down from a metric to a log to a trace</td><td>Dashboards no one reads, alerts with no owner</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The stages of a telemetry pipeline, with the decisions and failures at each</figcaption>
+</figure>
+<p>
+  Two choices run through the whole pipeline. <strong>Same-origin or third-party collection</strong>: sending to your own domain (or a first-party proxy) is less often blocked by ad blockers and keeps data under your control, while sending directly to a vendor is simpler. And <strong>the collector is a security boundary</strong>: its key is public, anyone can post to it, so it must validate, rate limit and never trust what it receives (see <a class="secref" href="#s5-worked"></a>).
+</p>
+
+<h3 id="s5-rum-analytics">RUM, analytics events and custom metrics</h3>
+<p>
+  Several kinds of telemetry travel through the same pipeline, and they answer different questions (<a class="figref" href="#f5-telemetry-kinds"></a>). <strong>Real user monitoring (RUM)</strong> measures performance in real browsers: load timing, Web Vitals, long tasks, slow requests. Chapter 3 covers the metrics and how to collect them with the <code>web-vitals</code> library (<a class="secref" href="#s3-webvitals"></a>), and this chapter treats them as one more event type to ship. <strong>Analytics events</strong> record what users do (viewed product, added to cart) and feed funnels and experiments. <strong>Custom metrics</strong> are counters and timings for your own questions (time from "Pay" click to the confirmation, search results returned, cache hit ratio on the client).
+</p>
+<figure class="diagram" id="f5-telemetry-kinds">
+  <table class="stack">
+    <thead><tr><th>Kind</th><th>Answers</th><th>Typical volume</th><th>Owner</th></tr></thead>
+    <tbody>
+      <tr><td>Errors</td><td>What is broken?</td><td>Low, spiky</td><td>Engineering</td></tr>
+      <tr><td>RUM and Web Vitals</td><td>How fast is it for real users?</td><td>One set per page view</td><td>Engineering, performance</td></tr>
+      <tr><td>Analytics events</td><td>What do users do, where do they drop off?</td><td>High: many per session</td><td>Product, data</td></tr>
+      <tr><td>Custom metrics</td><td>Is this feature healthy, how long does this step take?</td><td>Medium, aggregated</td><td>The owning team</td></tr>
+      <tr><td>Session replay</td><td>What did the user see before the problem?</td><td>Very high, sampled</td><td>Support, engineering</td></tr>
+      <tr><td>Traces</td><td>Where did the time go across services?</td><td>Sampled</td><td>Engineering, backend</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Kinds of telemetry, the question each answers and the usual volume</figcaption>
+</figure>
+<p>
+  Give events a <strong>schema</strong> and a naming convention from the start, because analytics data that is inconsistent ("AddToCart", "add_to_cart", "cart-add") is nearly useless a year later. A small, versioned envelope works for every kind:
+</p>
+<pre><code class="language-javascript">// One envelope for every kind of telemetry. Add fields, never repurpose them. Bump `v` when the meaning changes.
+{
+  v: 1,
+  id: 'f3b1c0e2-...',                 // unique per event: lets the server drop duplicates from retries
+  type: 'error' | 'metric' | 'event' | 'log',
+  name: 'checkout.payment_failed',   // object.action in snake_case, from a reviewed list
+  t: 1767225600000,                  // client time. The server also records its own receive time
+  level: 'error',
+  context: { release: '2026.11.3', session: 's-81f2', route: '/checkout', flags: ['new-checkout'], browser: 'Chrome 131', device: 'low', conn: '4g' },
+  data: { status: 502, durationMs: 4800, requestId: 'req-8f21' },   // event-specific, redacted, small
+  sampleRate: 0.1                    // so the dashboard can scale counts back up
+}</code></pre>
+<p>
+  Review new event names the way you review an API: a catalogue, an owner, and a rule that each event answers a question someone has. Otherwise the event stream becomes a swamp that nobody trusts.
+</p>
+
+<h3 id="s5-replay">Session replay</h3>
+<p>
+  <strong>Session replay</strong> records enough of the page to play a visit back like a video, though it is not a video: the tool takes a <em>snapshot</em> of the DOM and then records <em>changes</em> (mutations), input events, scrolls and clicks, and rebuilds the page from them. For a bug that you cannot reproduce, watching the five seconds before the error often takes minutes where guessing takes days. The cost is volume and, above all, <strong>privacy</strong>: a recording can capture anything on screen, including names, addresses and card numbers.
+</p>
+<figure class="diagram" id="f5-replay-risks">
+  <table class="stack">
+    <thead><tr><th>Risk</th><th>Example</th><th>Control</th></tr></thead>
+    <tbody>
+      <tr><td>Typed input captured</td><td>Passwords, card numbers, messages</td><td>Mask all inputs by default. Never record passwords or payment fields</td></tr>
+      <tr><td>Displayed personal data</td><td>Address, account balance, health data</td><td>Mask text by default, opt content in. Block whole components with an attribute</td></tr>
+      <tr><td>Consent</td><td>Recording before the user agrees</td><td>Start only after consent where it is required (<a class="secref" href="#s5-consent"></a>)</td></tr>
+      <tr><td>Volume and cost</td><td>Megabytes per session</td><td>Sample sessions, record only around errors, compress, cap the length</td></tr>
+      <tr><td>Performance</td><td>A mutation observer on a heavy page</td><td>Measure the overhead. Pause on very busy pages</td></tr>
+      <tr><td>Security of the recordings</td><td>Support staff can see everything</td><td>Access control, audit log, short retention</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Risks of session replay and the control for each</figcaption>
+</figure>
+<p>
+  The script is a small recorder to show the idea and the privacy rules. It takes a snapshot with every input emptied and every block marked private replaced by asterisks, observes mutations, and records input events with a fixed <code>***</code> in place of the value. A checkout form was filled with an email, a password and a card number, and the recording contained 671 bytes (329 gzipped) in six events, and contained <strong>none</strong> of the five secrets it was tested for, including the name and street address in the masked block. Real tools do the same with far more completeness, and the principle to copy is <strong>mask by default and opt content in</strong>, because a missed field is a leak, while an unmasked one that was blocked is only an inconvenience.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/replay-recorder.js"></code></pre>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/replay-demo.js"></code></pre>
+
+<h3 id="s5-tracing">Tracing a request from the UI to the backend</h3>
+<p>
+  When a click is slow or fails, the cause may be anywhere along the path: the browser, an API gateway, a service, a database. A <strong>distributed trace</strong> follows one request through all of them (<a class="figref" href="#f5-trace-seq"></a>). The browser starts a trace and sends its identifier in a header. Each service reads it, keeps it, creates its own <strong>span</strong> (a named, timed unit of work) as a child of the previous one, and passes the id on. The collected spans, joined by trace id, form a tree with the durations. The standard header is <code>traceparent</code>, defined by the W3C Trace Context specification, and has four parts: a version, a 16-byte <strong>trace id</strong>, an 8-byte <strong>parent span id</strong> and flags (for example, sampled).
+</p>
+<figure class="diagram" id="f5-trace-seq">
+  <pre class="mermaid">
+sequenceDiagram
+  participant B as Browser
+  participant G as API gateway
+  participant A as Orders API
+  participant D as Database
+  B->>G: POST /orders, header traceparent with trace id T
+  G->>A: Same trace id T, new span id
+  A->>D: Query, same trace id T, new span id
+  D-->>A: Rows after 180 ms
+  A-->>G: Response
+  G-->>B: Response
+  Note over B,D: All four spans share trace id T and form one tree
+  </pre>
+  <figcaption>A distributed trace: one trace id carried through the UI, gateway, API and database</figcaption>
+  <p class="credit">Concept: the trace and span model in the OpenTelemetry documentation and the W3C Trace Context specification. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The script runs three small services and a browser-style wrapper that adds the header. After a click on "Place order", the trace prints as a tree: the browser span took 231 ms, which contained the gateway (209 ms), which contained the orders service (203 ms), which contained the database query (182 ms). The widest child points at the database, and the 22 ms difference between the browser span and the gateway span is network and browser overhead. Without the shared id, the same facts would be four separate logs in four systems, joined by guessing timestamps.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/trace-fetch.js"></code></pre>
+<p>
+  Details that matter. <strong>CORS</strong>: a custom header on a request to another origin triggers a preflight, so the API must allow <code>traceparent</code> in <code>Access-Control-Allow-Headers</code> (see <a class="secref" href="#sec-cors"></a>), and you should add it only to <em>your own</em> domains, never to third parties, or you leak your trace ids and may break their CORS. <strong>Correlation ids</strong>: even without full tracing, a single <code>X-Request-Id</code> generated in the browser and logged by each service gives you the join. <strong>Put the trace id in the error report</strong>, so that an error in the tracker links to the backend trace. And <strong>sample</strong>: tracing every request is costly, so keep a fraction, plus all failed and slow ones where the backend supports tail-based sampling.
+</p>
+
+<h3 id="s5-otel">OpenTelemetry basics</h3>
+<p>
+  <strong>OpenTelemetry (OTel)</strong> is a vendor-neutral standard for producing telemetry: APIs and SDKs in many languages, a data format (<strong>OTLP</strong>), and an optional <strong>Collector</strong> that receives data, processes it and forwards it to any backend. The point is to instrument once and choose or change the backend later. <a class="figref" href="#f5-otel"></a> lists the concepts you should be able to name. The browser SDK is newer and less complete than the server ones (VERIFY the current state of signals and stability before choosing it), and a common pattern is to use it for traces and a dedicated tool for errors and replay.
+</p>
+<figure class="diagram" id="f5-otel">
+  <table class="stack">
+    <thead><tr><th>Concept</th><th>What it is</th><th>In the browser</th></tr></thead>
+    <tbody>
+      <tr><td>Signals</td><td>Traces, metrics and logs (and others)</td><td>Traces are the most mature. Metrics and logs vary by SDK version</td></tr>
+      <tr><td>Tracer and span</td><td>A tracer creates spans: named, timed, with attributes and a parent</td><td>A span for a user action, with fetch calls as children</td></tr>
+      <tr><td>Resource</td><td>Attributes that describe the producer: service name, version, environment</td><td><code>service.name</code>, <code>service.version</code> (the release)</td></tr>
+      <tr><td>Instrumentation</td><td>Code that creates spans for you</td><td>Fetch, XHR, page load, user interaction, document load</td></tr>
+      <tr><td>Context propagation</td><td>Carrying the trace across calls and services</td><td><code>traceparent</code> on requests to allowed origins. A context manager for async code</td></tr>
+      <tr><td>Exporter and processor</td><td>Send spans out, usually in batches</td><td>OTLP over HTTP with a batch span processor</td></tr>
+      <tr><td>Collector</td><td>A service that receives, filters, samples and forwards telemetry</td><td>The browser sends to your collector, not to the vendor directly</td></tr>
+      <tr><td>Semantic conventions</td><td>Agreed attribute names (<code>http.method</code>, <code>url.full</code>)</td><td>Use them, so tools can interpret your data</td></tr>
+    </tbody>
+  </table>
+  <figcaption>OpenTelemetry concepts and how each appears in a browser app</figcaption>
+</figure>
+<p>
+  The file sets up a tracer provider with a resource (service name and release), a batching exporter to a collector, automatic fetch tracing that adds the <code>traceparent</code> header only to the company's API origin and ignores the collector's own URL, and a manual span around a click so that the trace starts at the user's action and not at the network call. It needs <code>npm install</code>, so it was only syntax-checked, and package names change often.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/opentelemetry-web.js"></code></pre>
+
+<h3 id="s5-delivery">Reliable delivery: batching, retries, sendBeacon and keepalive</h3>
+<p>
+  The most useful telemetry is often produced at the worst moment: the error that makes a user close the tab, the last interaction before they leave, the final layout shift of the visit. Sending one request per event wastes battery and bandwidth, and sending nothing until "later" loses data when "later" never comes. A good transport does five things (<a class="figref" href="#f5-delivery-flow"></a>): <strong>batch</strong> events (by count and by time), <strong>flush when the page is hidden or leaving</strong>, <strong>use a delivery method that survives the page</strong>, <strong>retry with backoff</strong> when the server fails, and <strong>bound the queue</strong> so that a long outage cannot exhaust memory.
+</p>
+<figure class="diagram" id="f5-delivery-flow">
+  <pre class="mermaid">
+flowchart TB
+  L["log call"] -->|"add id, sample, redact"| Q["In-memory queue"]
+  Q -->|"20 events or 2 s"| B["Send a batch with fetch keepalive"]
+  Q -->|"page hidden or pagehide"| X["Send with sendBeacon"]
+  B -->|"failure"| R["Put back, wait with backoff"]
+  R -->|"retry"| B
+  Q -->|"queue over the limit"| D["Drop the oldest"]
+  </pre>
+  <figcaption>A reliable client logger: batch, flush on exit, retry with backoff, bounded queue</figcaption>
+</figure>
+<figure class="diagram" id="f5-transport">
+  <table class="stack">
+    <thead><tr><th>Method</th><th>Survives page unload</th><th>Details</th></tr></thead>
+    <tbody>
+      <tr><td>Plain <code>fetch</code> or XHR</td><td>Not guaranteed</td><td>The browser may cancel an in-flight request when the page goes away</td></tr>
+      <tr><td><code>fetch</code> with <code>keepalive: true</code></td><td>Yes</td><td>Normal fetch features, including response handling while the page lives. A shared size limit of about 64 KB for pending keepalive bodies (VERIFY)</td></tr>
+      <tr><td><code>navigator.sendBeacon(url, data)</code></td><td>Yes</td><td>A POST that the browser queues and sends later. No response, no custom headers. Returns <code>false</code> if it cannot queue (too large, too many)</td></tr>
+      <tr><td>Image pixel (<code>new Image().src</code>)</td><td>Mostly</td><td>GET only, small payloads, an old trick</td></tr>
+      <tr><td><code>unload</code> and <code>beforeunload</code> handlers</td><td>Unreliable</td><td>They disable the back-forward cache and often do not fire on mobile. Use <code>pagehide</code> and <code>visibilitychange</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>Ways to send data while a page closes, and which one survives</figcaption>
+</figure>
+<p>
+  The first script shows the logger. It queues events with unique ids, flushes when 20 are queued or a timer fires, and flushes with <code>sendBeacon</code> when the page becomes hidden or hides on exit. With a server that rejected the first two requests, 100 events took 7 requests (5 batches plus 2 failures) and all 100 arrived, not 100 requests as with naive logging, and the ids let the server drop any duplicate from a retry. With the server unreachable and 1,200 events logged, the queue held 500 and dropped 700, keeping the newest. The second script tested all three exit methods. On localhost, all three arrived, including plain <code>fetch</code>, so the demo shows no difference and you should not read it as proof that plain fetch is safe: the specification only guarantees survival for <code>keepalive</code> and <code>sendBeacon</code>, and the failure shows up on slow links, where the browser cancels requests still in flight.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/batched-logger.js"></code></pre>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/unload-delivery.js"></code></pre>
+<p>
+  Additional points. Send with <code>Content-Type: text/plain</code> for cross-origin beacons so the browser does not need a CORS preflight (the server parses the body as JSON). Pick the exit event with care: <code>visibilitychange</code> to <code>hidden</code> is the last reliable event on mobile, and <code>pagehide</code> covers navigation. Do not retry forever, and do not retry on a <code>4xx</code> that means "your data is invalid". On a long-running single-page app, also flush on route changes if the data matters. And add the logger's own health to your metrics: the fraction of batches that fail, and events dropped.
+</p>
+
+<h3 id="s5-consent">Cost, privacy and consent</h3>
+<p>
+  Telemetry is personal data whenever it can be tied to a person, and it is regulated like other data (see <a class="secref" href="#s2-compliance"></a>). Under GDPR-style rules, <strong>analytics and replay generally need consent</strong> before they start, while diagnostics that are strictly necessary for the service, such as security logging or an error that stops the page, are often allowed without it. The exact line depends on the law, the data and the jurisdiction, so treat the code below as a pattern and ask legal and privacy staff for the rules (VERIFY). The engineering task is to make consent <strong>enforceable in code</strong>: every event kind belongs to a category, and the category is checked at the one place that sends.
+</p>
+<figure class="diagram" id="f5-consent-table">
+  <table class="stack">
+    <thead><tr><th>Control</th><th>What it does</th><th>Detail</th></tr></thead>
+    <tbody>
+      <tr><td>Categories</td><td>Necessary, analytics, marketing</td><td>Each event kind maps to one. Unknown kinds are dropped by default</td></tr>
+      <tr><td>Consent state</td><td>What the user chose</td><td>Stored with a version of the policy, and re-asked when it changes</td></tr>
+      <tr><td>Do Not Track and Global Privacy Control</td><td>A browser-level signal</td><td>Treat it as an opt-out where the law or your policy says so (VERIFY)</td></tr>
+      <tr><td>Data minimisation</td><td>Collect only what is needed</td><td>Opaque ids, no emails, truncated IP addresses, short retention</td></tr>
+      <tr><td>Retention</td><td>How long data is kept</td><td>Days for detail, months for aggregates, with automatic deletion</td></tr>
+      <tr><td>Subject rights</td><td>Access and deletion requests</td><td>Possible only if events carry an id you can search by</td></tr>
+      <tr><td>Vendor agreements</td><td>Where the data goes</td><td>A data processing agreement, and data residency if required</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Controls that make telemetry compliant and enforceable</figcaption>
+</figure>
+<p>
+  The script gates telemetry by category. With no choice made, only the error was sent. After accepting analytics, performance, analytics and replay events were also sent. With Do Not Track on, only the error was sent even though analytics had been accepted. Unknown event kinds were never sent. The design point is that the gate is <em>one function</em>, so a new feature cannot ship telemetry that bypasses it. Combine it with the cost controls of <a class="secref" href="#s5-cost"></a>, since less data is both cheaper and safer.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/consent-gate.js"></code></pre>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Describe how telemetry gets from the browser to a dashboard, and what can go wrong at each stage.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Four stages: collection in the browser, transport in batches, ingestion and storage on the server, and visualization with alerts. I name the stage when debugging, since each fails in its own way.</p>
+<ul>
+  <li><strong>Collect:</strong> hooks for errors, performance entries and events, with context, redaction and sampling. Failures: no release tag, personal data, a loop of events.</li>
+  <li><strong>Transport:</strong> a bounded queue, batches, flushing on <code>visibilitychange</code> and <code>pagehide</code> with <code>sendBeacon</code> or <code>keepalive</code>, retries with backoff. Failures: lost events at unload, ad blockers, offline users.</li>
+  <li><strong>Ingest:</strong> validate, rate limit per client, deduplicate by event id, enrich with server time, put on a queue. Failures: floods and double counting.</li>
+  <li><strong>Store and query:</strong> logs, metrics and traces in suitable databases with retention. Failures: cost and cardinality.</li>
+  <li><strong>Visualize and alert:</strong> dashboards that drill from a metric to a log to a trace.</li>
+</ul>
+<p><strong>My choices.</strong> A first-party endpoint, so ad blockers are less likely to block it. A schema with a version. Everything keyed by release and session.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you notice events being lost? (Compare client-side counts with ingestion counts, and track the logger's own failed batches and dropped events.)</li>
+  <li>Why a first-party endpoint? (Ad blockers target known vendor domains, and you keep control of the data.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What is a trace id, and how would you trace a request from the UI to the backend?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A trace id identifies everything caused by one user action. The browser creates it and sends it in a <code>traceparent</code> header. Each service logs it, makes its own span id, and forwards it, so the spans join into a tree.</p>
+<ul>
+  <li><strong>Header:</strong> <code>traceparent: 00-&lt;trace id&gt;-&lt;parent span id&gt;-&lt;flags&gt;</code> (W3C Trace Context).</li>
+  <li><strong>Browser:</strong> start a span for the user action, and add the header to fetch calls to my own API origins only.</li>
+  <li><strong>Services:</strong> read the header, create a child span, log with the trace id, and propagate it onward.</li>
+  <li><strong>Backend:</strong> exporters send spans to a collector and a trace store. Joined by id, they give the tree with timings.</li>
+  <li><strong>Frontend report:</strong> put the trace id into the error report and the user-visible error ("reference: 7b9c..."), so support can find the trace.</li>
+</ul>
+<p><strong>Evidence.</strong> In my demo, a click span of 231 ms contained the gateway at 209 ms, the orders service at 203 ms and the database query at 182 ms, which pointed straight to the slow step.</p>
+<p><strong>Details.</strong> CORS must allow the header, third parties must not get it, and traces are sampled. Even a plain <code>X-Request-Id</code> gives the join.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is the difference between a trace id and a span id? (The trace id is shared by the whole request. A span id names one unit of work.)</li>
+  <li>What is OpenTelemetry? (A vendor-neutral standard for APIs, SDKs and the OTLP format, so you instrument once and pick a backend later.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you send telemetry reliably when the user closes the tab?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Batch events in memory and flush on <code>visibilitychange</code> to hidden and on <code>pagehide</code>, using <code>navigator.sendBeacon</code> or <code>fetch</code> with <code>keepalive: true</code>, which the browser lets outlive the page.</p>
+<ul>
+  <li><strong>Why not plain fetch:</strong> the browser may cancel an in-flight request when the page unloads. On a fast local network it often still arrives, which hides the problem in testing.</li>
+  <li><strong><code>sendBeacon</code>:</strong> a queued POST with no response and no custom headers. It returns false if it cannot queue, so keep a fallback.</li>
+  <li><strong><code>keepalive</code>:</strong> a fetch that survives the page, with a shared body size limit of about 64 KB.</li>
+  <li><strong>Not <code>unload</code>:</strong> it is unreliable on mobile and disables the back-forward cache.</li>
+  <li><strong>Batching:</strong> by count and time, so one event does not mean one request. In my demo 100 events took 7 requests including 2 failures.</li>
+  <li><strong>Retry:</strong> exponential backoff, a bounded queue that drops the oldest, and event ids so the server can drop duplicates.</li>
+</ul>
+<p><strong>Trade-off.</strong> Flushing on every hidden event means small batches, but it is the only moment you can count on.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why send with <code>text/plain</code>? (A cross-origin POST with <code>application/json</code> needs a preflight, which a beacon cannot wait for.)</li>
+  <li>What if the user is offline? (Keep a bounded queue and retry later, or store in IndexedDB for important events.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. What are the privacy issues with session replay and analytics, and how do you handle consent?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Replay and analytics can capture personal data, so they need masking by default, consent where the law requires it, tight access and short retention. Diagnostics that are strictly necessary are treated separately.</p>
+<ul>
+  <li><strong>Masking:</strong> mask all inputs and text by default and opt content in. Never record password or payment fields. In my demo the recording of a form with an email, a password and a card contained none of the test secrets.</li>
+  <li><strong>Consent:</strong> start replay and analytics only after the user agrees, and honour Do Not Track or Global Privacy Control where required. Errors that block the service are often treated as necessary (check with legal).</li>
+  <li><strong>Enforce in code:</strong> each event kind has a category, and one function checks the consent before anything is sent. Unknown kinds are dropped.</li>
+  <li><strong>Minimise:</strong> opaque ids, truncated IPs, no bodies.</li>
+  <li><strong>Retention and access:</strong> short retention, role-based access, an audit log of who watched what.</li>
+  <li><strong>Rights:</strong> a way to find and delete one user's data by id.</li>
+</ul>
+<p><strong>Trade-off.</strong> More masking makes replays less useful, so I use replay for error sessions and sample the rest.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is an IP address personal data? (Often yes under GDPR, so truncate or drop it.)</li>
+  <li>Can a vendor see the data? (Yes, so a processing agreement and data residency matter. Self-hosting is an option.)</li>
+</ul>
+</div>
+</div>
