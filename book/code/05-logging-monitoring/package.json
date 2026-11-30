@@ -1,0 +1,13 @@
+{
+  "name": "logging-monitoring-examples",
+  "private": true,
+  "description": "Runnable examples for Chapter 5 (Logging and Monitoring). Browser demos need Playwright.",
+  "dependencies": {
+    "playwright": "^1.50.0"
+  },
+  "devDependencies": {
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/sdk-trace-web": "^1.30.0",
+    "@sentry/browser": "^8.0.0"
+  }
+}
