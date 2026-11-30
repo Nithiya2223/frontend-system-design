@@ -114,6 +114,7 @@ flowchart TB
   <li><strong>Speed of recovery:</strong> the goal is not zero bugs but a short time to detect and recover.</li>
 </ul>
 <p><strong>What I collect.</strong> Errors with release, route, browser and breadcrumbs. Performance (Chapter 3). API failures with request ids. A few business events, such as checkout started and completed. All with sampling, redaction and a release tag.</p>
+<p><strong>The cost of not knowing.</strong> Without it, the first signal is a support ticket hours later, and the ticket says only that something does not work. With it, I can say which release, which browser and how many users within minutes, and I can decide whether to roll back.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Is monitoring a replacement for testing? (No. Tests prevent known problems, monitoring finds the rest and limits the damage.)</li>
@@ -155,6 +156,7 @@ flowchart TB
   <li><strong>Learn:</strong> a blameless post-mortem, and an action that closes the gap, such as a test or an alert.</li>
 </ul>
 <p><strong>Measures.</strong> Mean time to detect, mean time to recover, how many incidents users reported before the team knew, the share of alerts that needed action, and how often the same cause returns. Falling MTTD and MTTR with fewer repeat incidents is the sign that the loop works.</p>
+<p><strong>Where it breaks.</strong> A loop is only as fast as its slowest step. A great dashboard does not help if the alert goes to nobody, and a fast rollback does not help if detection took an hour. I look at the timeline of the last incident and improve the longest gap first.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Which step is most often skipped? (Learn. Without it, the same incident returns.)</li>
@@ -187,16 +189,16 @@ flowchart TB
 
 <h3 id="s5-pillars">The three pillars: logs, metrics and traces</h3>
 <p>
-  Observability data comes in three shapes, usually called the <strong>three pillars</strong> (<a class="figref" href="#f5-pillars"></a>). <strong>Logs</strong> are timestamped events with detail, good for "what exactly happened". <strong>Metrics</strong> are numbers aggregated over time, such as an error count per minute, cheap to store and fast to chart, and the basis of alerts. <strong>Traces</strong> follow one request across components, as a tree of timed <em>spans</em>, and show where the time or the failure was. The pillars complement each other: a metric tells you something is wrong, a trace shows where, and a log shows why.
+  Observability data comes in three shapes, usually called the <strong>three pillars</strong> (<a class="figref" href="#f5-pillars"></a>). <strong>Logs</strong> are timestamped events with detail, good for "what exactly happened". <strong>Metrics</strong> are numbers aggregated over time, such as an error count per minute, cheap to store and fast to chart, and the basis of alerts. <strong>Traces</strong> follow one request across components, as a tree of timed <em>spans</em>, and show where the time or the failure was. The pillars complement each other: a metric tells you something is wrong, a trace shows where, and a log shows why (<a class="figref" href="#f5-pillars-table"></a> compares them).
 </p>
 <figure class="diagram" id="f5-pillars">
   <pre class="mermaid">
-flowchart LR
-  Q1["How often, how many?"] -->|"answered by"| M["Metrics"]
-  Q2["What exactly happened?"] -->|"answered by"| L["Logs"]
-  Q3["Where did the time or failure occur?"] -->|"answered by"| T["Traces"]
-  M -->|"spike: look at"| L
-  L -->|"request id: follow"| T
+  flowchart LR
+    Q1["How often?"] -->|"answered by"| M["Metrics"]
+    Q2["What exactly happened?"] -->|"answered by"| L["Logs"]
+    Q3["Where did it fail?"] -->|"answered by"| T["Traces"]
+    M -->|"spike, see"| L
+    L -->|"request id"| T
   </pre>
   <figcaption>The three pillars of observability and the question each one answers</figcaption>
   <p class="credit">Concept: the logs, metrics and traces signals described in the OpenTelemetry documentation and in Google's SRE book. Redrawn from scratch, no image copied.</p>
@@ -361,6 +363,7 @@ flowchart TB
   <li><strong>Traces:</strong> the path of one request across components as timed spans. They show where the time or failure was.</li>
 </ul>
 <p><strong>How they work together.</strong> A metric alert says error rate is up. A log shows the exception and its context. A trace, found by trace id, shows which backend call failed. Observability means events carry enough fields (release, route, browser, flag) that I can slice the data in a way I did not plan in advance.</p>
+<p><strong>Example.</strong> The error rate for checkout rises (metric). I filter the errors by release and see they all come from the newest one (log). The trace of a failing request shows the payment service timing out (trace).</p>
 <p><strong>Frontend additions.</strong> Product analytics events (what users did) and session replay (what they saw).</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
@@ -383,6 +386,7 @@ flowchart TB
 </ul>
 <p><strong>Context.</strong> Release, environment, session id, an opaque user id, route pattern, browser, OS and device class, connection type, locale, active flags and a trace id.</p>
 <p><strong>Rules.</strong> Structured JSON, levels, no debug in production, sampling by session with all errors kept, redaction before sending, and a rate limit on the logger. For each log line I can name the decision it supports.</p>
+<p><strong>Why context matters.</strong> An error with no release cannot be tied to a deploy, and one with no browser cannot be tied to a segment. The context fields cost a few bytes and turn a log line into something I can group, filter and act on.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Would you log every click? (No. Keep them in a small buffer as breadcrumbs, attach the buffer to errors.)</li>
@@ -471,15 +475,14 @@ flowchart TB
 </p>
 <figure class="diagram" id="f5-api-flow">
   <pre class="mermaid">
-flowchart TB
-  R["Request finished"] -->|"no response"| N["Network or timeout error"]
-  R -->|"response"| S{"Status?"}
-  S -->|"2xx but body is not valid"| B["Bad response"]
-  S -->|"4xx"| C["Client error: handle, do not report"]
-  S -->|"429"| L["Rate limited: wait Retry-After"]
-  S -->|"5xx"| V["Server error: retry if safe, report"]
-  N -->|"GET only"| T["Retry with backoff"]
-  V -->|"GET only"| T
+  flowchart LR
+    R["Request finished"] -->|"no response"| N["Network or timeout"]
+    R -->|"2xx, invalid body"| B["Bad response"]
+    R -->|"4xx"| C["Client error: do not report"]
+    R -->|"429"| L["Rate limited: wait"]
+    R -->|"5xx"| V["Server error: report"]
+    N -->|"GET only"| T["Retry with backoff"]
+    V -->|"GET only"| T
   </pre>
   <figcaption>Classifying a failed request: what to retry and what to report</figcaption>
 </figure>
@@ -493,7 +496,7 @@ flowchart TB
 
 <h3 id="s5-sourcemaps">Source maps: readable stack traces, kept private</h3>
 <p>
-  Production JavaScript is minified, so a stack frame reads <code>app.min.js:1:74</code>, which tells nobody anything. A <strong>source map</strong> is a file (<code>.map</code>) that records, for each position in the generated file, the original file, line and column. A tool reads it to translate a production stack trace back to <code>src/cart/total.js:5:5</code>. The script builds a small map by hand (the format is JSON with a base64 VLQ-encoded <code>mappings</code> string) and uses Node's reader to translate the frame. The original line, comment and all, came back.
+  Production JavaScript is minified, so a stack frame reads <code>app.min.js:1:74</code>, which tells nobody anything. A <strong>source map</strong> is a file (<code>.map</code>) that records, for each position in the generated file, the original file, line and column. A tool reads it to translate a production stack trace back to <code>src/cart/total.js:5:5</code>. The script builds a small map by hand (the format is JSON with a base64 VLQ-encoded <code>mappings</code> string) and uses Node's reader to translate the frame. The original line, comment and all, came back. <a class="figref" href="#f5-sourcemap-flow"></a> shows where the map fits in the whole flow.
 </p>
 <figure class="diagram" id="f5-sourcemap-flow">
   <pre class="mermaid">
@@ -548,7 +551,7 @@ flowchart TB
   <figcaption>What goes into an error fingerprint, and what is deliberately left out</figcaption>
 </figure>
 <p>
-  The script groups 712 raw events. The 400 <code>TypeError</code> events came from two releases, with different file hashes and different column numbers and with a different item id in each message. They became <strong>one</strong> issue showing 250 events in release 1.4.0 and 150 in 1.4.1. The 300 network errors with random ids in the URL became one issue. The 12 "Script error." events, whose only frame was a browser extension, became a third issue, which a real setup would ignore. So 712 events became three issues, and a person can see in the second column that the bug exists in both releases, which means it is <em>not</em> a regression from 1.4.1. The same script also shows <strong>breadcrumbs</strong>, covered next.
+  The script groups 712 raw events. The 400 <code>TypeError</code> events came from two releases, with different file hashes and different column numbers and with a different item id in each message. They became <strong>one</strong> issue showing 250 events in release <span class="std">1.4.0</span> and 150 in <span class="std">1.4.1</span>. The 300 network errors with random ids in the URL became one issue. The 12 "Script error." events, whose only frame was a browser extension, became a third issue, which a real setup would ignore. So 712 events became three issues, and a person can see in the second column that the bug exists in both releases, which means it is <em>not</em> a regression from <span class="std">1.4.1</span>. The same script also shows <strong>breadcrumbs</strong>, covered next.
 </p>
 <pre><code class="language-javascript" data-src="05-logging-monitoring/error-grouping.js"></code></pre>
 <p>
@@ -653,7 +656,7 @@ sequenceDiagram
   <li><strong>Prioritise:</strong> sort by users affected, not event count. One user in a loop can send ten thousand events.</li>
   <li><strong>Context:</strong> breadcrumbs, flag state and an opaque user id make an issue fixable.</li>
 </ul>
-<p><strong>In my example</strong> the main bug was present in both 1.4.0 and 1.4.1, so it was not a new regression, which changes the response.</p>
+<p><strong>In my example</strong> the main bug was present in both <span class="std">1.4.0</span> and <span class="std">1.4.1</span>, so it was not a new regression, which changes the response.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Count or affected users: which do you alert on? (Users, since one broken client can repeat an error endlessly.)</li>
@@ -668,15 +671,15 @@ sequenceDiagram
 
 <h3 id="s5-pipeline">The telemetry pipeline: collection, transport, storage, visualization</h3>
 <p>
-  Every telemetry system, from a vendor SDK to a custom one, has the same four stages (<a class="figref" href="#f5-pipeline"></a>). <strong>Collection</strong> happens in the browser: hooks capture errors, performance entries, events and logs, and add context. <strong>Transport</strong> moves them to a server in batches. <strong>Storage</strong> (after an ingestion service that validates and queues) keeps them in a log, metrics or trace database. <strong>Visualization</strong> turns them into dashboards, queries and alerts. Problems at each stage look different, so naming the stage helps debugging: missing data points at collection or transport, wrong numbers at ingestion, slow queries at storage.
+  Every telemetry system, from a vendor SDK to a custom one, has the same four stages (<a class="figref" href="#f5-pipeline"></a>). <strong>Collection</strong> happens in the browser: hooks capture errors, performance entries, events and logs, and add context. <strong>Transport</strong> moves them to a server in batches. <strong>Storage</strong> (after an ingestion service that validates and queues) keeps them in a log, metrics or trace database. <strong>Visualization</strong> turns them into dashboards, queries and alerts. <a class="figref" href="#f5-pipeline-table"></a> lists the decisions and failures of each stage. Problems at each stage look different, so naming the stage helps debugging: missing data points at collection or transport, wrong numbers at ingestion, slow queries at storage.
 </p>
 <figure class="diagram" id="f5-pipeline">
   <pre class="mermaid">
-flowchart LR
-  C["Collect in the browser"] -->|"batch, redact, sample"| T["Transport"]
-  T -->|"HTTPS to a collector"| I["Ingest: validate, limit, queue"]
-  I -->|"write"| S["Store: logs, metrics, traces"]
-  S -->|"query"| V["Dashboards and alerts"]
+  flowchart TB
+    C["Collect in the browser"] -->|"batch, redact, sample"| T["Transport"]
+    T -->|"HTTPS to a collector"| I["Ingest: validate, limit, queue"]
+    I -->|"write"| S["Store: logs, metrics, traces"]
+    S -->|"query"| V["Dashboards and alerts"]
   </pre>
   <figcaption>The telemetry pipeline from the browser to a dashboard</figcaption>
   <p class="credit">Concept: the instrument, export, collect and backend pipeline in the OpenTelemetry documentation. Redrawn from scratch, no image copied.</p>
@@ -737,7 +740,7 @@ flowchart LR
 
 <h3 id="s5-replay">Session replay</h3>
 <p>
-  <strong>Session replay</strong> records enough of the page to play a visit back like a video, though it is not a video: the tool takes a <em>snapshot</em> of the DOM and then records <em>changes</em> (mutations), input events, scrolls and clicks, and rebuilds the page from them. For a bug that you cannot reproduce, watching the five seconds before the error often takes minutes where guessing takes days. The cost is volume and, above all, <strong>privacy</strong>: a recording can capture anything on screen, including names, addresses and card numbers.
+  <strong>Session replay</strong> records enough of the page to play a visit back like a video, though it is not a video: the tool takes a <em>snapshot</em> of the DOM and then records <em>changes</em> (mutations), input events, scrolls and clicks, and rebuilds the page from them. For a bug that you cannot reproduce, watching the five seconds before the error often takes minutes where guessing takes days. The cost is volume and, above all, <strong>privacy</strong>: a recording can capture anything on screen, including names, addresses and card numbers (<a class="figref" href="#f5-replay-risks"></a> lists the risks).
 </p>
 <figure class="diagram" id="f5-replay-risks">
   <table class="stack">
@@ -816,7 +819,7 @@ sequenceDiagram
 
 <h3 id="s5-delivery">Reliable delivery: batching, retries, sendBeacon and keepalive</h3>
 <p>
-  The most useful telemetry is often produced at the worst moment: the error that makes a user close the tab, the last interaction before they leave, the final layout shift of the visit. Sending one request per event wastes battery and bandwidth, and sending nothing until "later" loses data when "later" never comes. A good transport does five things (<a class="figref" href="#f5-delivery-flow"></a>): <strong>batch</strong> events (by count and by time), <strong>flush when the page is hidden or leaving</strong>, <strong>use a delivery method that survives the page</strong>, <strong>retry with backoff</strong> when the server fails, and <strong>bound the queue</strong> so that a long outage cannot exhaust memory.
+  The most useful telemetry is often produced at the worst moment: the error that makes a user close the tab, the last interaction before they leave, the final layout shift of the visit. Sending one request per event wastes battery and bandwidth, and sending nothing until "later" loses data when "later" never comes. A good transport does five things (<a class="figref" href="#f5-delivery-flow"></a>, and <a class="figref" href="#f5-transport"></a> compares the ways to send on exit): <strong>batch</strong> events (by count and by time), <strong>flush when the page is hidden or leaving</strong>, <strong>use a delivery method that survives the page</strong>, <strong>retry with backoff</strong> when the server fails, and <strong>bound the queue</strong> so that a long outage cannot exhaust memory.
 </p>
 <figure class="diagram" id="f5-delivery-flow">
   <pre class="mermaid">
@@ -854,7 +857,7 @@ flowchart TB
 
 <h3 id="s5-consent">Cost, privacy and consent</h3>
 <p>
-  Telemetry is personal data whenever it can be tied to a person, and it is regulated like other data (see <a class="secref" href="#s2-compliance"></a>). Under GDPR-style rules, <strong>analytics and replay generally need consent</strong> before they start, while diagnostics that are strictly necessary for the service, such as security logging or an error that stops the page, are often allowed without it. The exact line depends on the law, the data and the jurisdiction, so treat the code below as a pattern and ask legal and privacy staff for the rules (VERIFY). The engineering task is to make consent <strong>enforceable in code</strong>: every event kind belongs to a category, and the category is checked at the one place that sends.
+  Telemetry is personal data whenever it can be tied to a person, and it is regulated like other data (see <a class="secref" href="#s2-compliance"></a>). Under GDPR-style rules, <strong>analytics and replay generally need consent</strong> before they start, while diagnostics that are strictly necessary for the service, such as security logging or an error that stops the page, are often allowed without it. The exact line depends on the law, the data and the jurisdiction, so treat the code below as a pattern and ask legal and privacy staff for the rules (VERIFY). The engineering task is to make consent <strong>enforceable in code</strong> (<a class="figref" href="#f5-consent-table"></a> lists the controls): every event kind belongs to a category, and the category is checked at the one place that sends.
 </p>
 <figure class="diagram" id="f5-consent-table">
   <table class="stack">
@@ -1040,17 +1043,16 @@ flowchart TB
 
 <h3 id="s5-build-buy">Build or buy: a custom pipeline or a vendor</h3>
 <p>
-  Building means an SDK in the app, an ingestion service, a queue, storage and dashboards. It is easy to start (the example in <a class="secref" href="#s5-worked"></a> is a few hundred lines) and hard to finish: grouping, source map handling, release health, replay, alerting, access control and retention each take work, and keeping them running is a permanent cost. <strong>Buying</strong> gives those features on day one. A fair comparison counts engineering time, on-call load and opportunity cost, not just the invoice.
+  Building means an SDK in the app, an ingestion service, a queue, storage and dashboards. It is easy to start (the example in <a class="secref" href="#s5-worked"></a> is a few hundred lines) and hard to finish: grouping, source map handling, release health, replay, alerting, access control and retention each take work, and keeping them running is a permanent cost. <strong>Buying</strong> gives those features on day one. A fair comparison counts engineering time, on-call load and opportunity cost, not just the invoice (<a class="figref" href="#f5-build-buy"></a> gives a decision path and <a class="figref" href="#f5-build-buy-table"></a> the signals on each side).
 </p>
 <figure class="diagram" id="f5-build-buy">
   <pre class="mermaid">
-flowchart TB
-  A["Need frontend observability"] -->|"ask"| B{"Strict data rules or very high volume?"}
-  B -->|"no"| C["Buy: hosted error tracker plus RUM"]
-  B -->|"yes"| D{"A platform team to run it?"}
-  D -->|"yes"| E["Self-host an open-source stack"]
-  D -->|"no"| F["Buy with a region, a proxy and strong scrubbing"]
-  C -->|"cost grows past a limit"| G["Add sampling first, then revisit"]
+  flowchart TB
+    A["Need frontend observability"] -->|"ask"| B{"Strict rules or huge volume?"}
+    B -->|"no"| C["Buy: hosted tracker plus RUM"]
+    B -->|"yes"| D{"A platform team?"}
+    D -->|"yes"| E["Self-host open source"]
+    D -->|"no"| F["Buy with a proxy and scrubbing"]
   </pre>
   <figcaption>A decision path for building or buying frontend observability</figcaption>
 </figure>
@@ -1181,7 +1183,7 @@ flowchart TB
 
 <h3 id="s5-slo">SLI, SLO, SLA and error budgets</h3>
 <p>
-  An <strong>SLI</strong> (service level indicator) is a measurement of something users care about, such as "the share of checkout requests that succeed". An <strong>SLO</strong> (objective) is the target for it, such as 99.9% over 30 days. An <strong>SLA</strong> (agreement) is a contract with consequences, often money, if a promise is missed, and it is normally looser than the internal SLO so that you notice before you pay. The gap between the SLO and 100% is the <strong>error budget</strong>: a 99.9% target allows 0.1% of requests to fail, about 43 minutes of full outage in 30 days. The budget turns reliability into a decision tool: while budget remains, ship features. When it is nearly spent, slow down and fix reliability.
+  An <strong>SLI</strong> (service level indicator) is a measurement of something users care about, such as "the share of checkout requests that succeed". An <strong>SLO</strong> (objective) is the target for it, such as 99.9% over 30 days. An <strong>SLA</strong> (agreement) is a contract with consequences, often money, if a promise is missed, and it is normally looser than the internal SLO so that you notice before you pay. The gap between the SLO and 100% is the <strong>error budget</strong> (<a class="figref" href="#f5-slo-table"></a> gives frontend examples of each term): a 99.9% target allows 0.1% of requests to fail, about 43 minutes of full outage in 30 days. The budget turns reliability into a decision tool: while budget remains, ship features. When it is nearly spent, slow down and fix reliability.
 </p>
 <figure class="diagram" id="f5-slo-table">
   <table class="stack">
@@ -1204,7 +1206,7 @@ flowchart TB
 
 <h3 id="s5-severity">Severity levels and alert routing</h3>
 <p>
-  Not every problem deserves to wake someone. Assign a <strong>severity</strong> that says how fast a human must respond, and route each severity to a matching channel (<a class="figref" href="#f5-severity"></a>). The test for "page someone" has three parts: it is <em>urgent</em>, it is <em>actionable</em> by a person, and it <em>affects users now</em>. If any is missing, it should be a message or a ticket.
+  Not every problem deserves to wake someone. Assign a <strong>severity</strong> that says how fast a human must respond, and route each severity to a matching channel (<a class="figref" href="#f5-severity"></a>, and <a class="figref" href="#f5-routing"></a> shows the path of an alert). The test for "page someone" has three parts: it is <em>urgent</em>, it is <em>actionable</em> by a person, and it <em>affects users now</em>. If any is missing, it should be a message or a ticket.
 </p>
 <figure class="diagram" id="f5-severity">
   <table class="stack">
@@ -1298,6 +1300,7 @@ flowchart TB
 </ul>
 <p><strong>What I do not alert on.</strong> Raw counts, causes such as CPU, single errors, or anything nobody can act on. Those belong on dashboards.</p>
 <p><strong>How.</strong> Burn-rate alerts on the SLO for pages, lower-severity messages for slow burns, with a runbook link in every alert.</p>
+<p><strong>Ownership.</strong> Each alert belongs to a team, with a named rotation. An alert nobody owns is deleted or assigned, because an unowned page is the same as no page.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Why ratios, not counts? (Traffic changes. A count that is alarming at night is normal at noon.)</li>
@@ -1340,6 +1343,7 @@ flowchart TB
   <li><strong>Review:</strong> track the actionable rate, and prune monthly.</li>
 </ul>
 <p><strong>Evidence.</strong> In my simulation 185 raw evaluations in three hours became 7 notifications and one page for the real incident.</p>
+<p><strong>The cost of ignoring it.</strong> When most pages are noise, people mute the channel or acknowledge without looking. The one page that matters then arrives at the same volume as the rest and is missed, so fewer, better alerts are a reliability feature.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>How do you know an alert is good? (It fires rarely, a person acts on it and the action helps.)</li>
@@ -1438,13 +1442,13 @@ flowchart TB
 </p>
 <figure class="diagram" id="f5-staged">
   <pre class="mermaid">
-flowchart LR
-  R["Release v2"] -->|"1 percent"| G1{"Health gate"}
-  G1 -->|"healthy"| S2["5 percent"]
-  S2 -->|"check again"| G2{"Health gate"}
-  G2 -->|"healthy"| S3["25 percent, then 100 percent"]
-  G1 -->|"worse than v1"| H["Halt and roll back"]
-  G2 -->|"worse than v1"| H
+  flowchart TB
+    R["Release v2"] -->|"1 percent"| G1{"Health gate"}
+    G1 -->|"healthy"| S2["5 percent"]
+    S2 -->|"check again"| G2{"Health gate"}
+    G2 -->|"healthy"| S3["25 percent, then 100"]
+    G1 -->|"worse than v1"| H["Halt and roll back"]
+    G2 -->|"worse than v1"| H
   </pre>
   <figcaption>A staged rollout with health gates between the stages</figcaption>
 </figure>
@@ -1641,15 +1645,15 @@ flowchart TB
 </p>
 <figure class="diagram" id="f5-arch">
   <pre class="mermaid">
-flowchart LR
-  A["Browser SDK"] -->|"batched JSON, sendBeacon"| G["Edge collector on our domain"]
-  G -->|"validate, limit, dedupe"| Q["Message queue"]
-  Q -->|"consume"| P["Processor: enrich, group, sample"]
-  P -->|"errors"| E["Issue store"]
-  P -->|"metrics"| M["Metrics database"]
-  P -->|"traces and logs"| L["Log and trace store"]
-  M -->|"query"| D["Dashboards and alerts"]
-  E -->|"new issue"| D
+  flowchart TB
+    A["Browser SDK"] -->|"batched JSON, sendBeacon"| G["Edge collector on our domain"]
+    G -->|"validate, limit, dedupe"| Q["Message queue"]
+    Q -->|"consume"| P["Processor: enrich, group, sample"]
+    P -->|"errors"| E["Issue store"]
+    P -->|"metrics"| M["Metrics database"]
+    P -->|"traces and logs"| L["Log and trace store"]
+    M -->|"query"| D["Dashboards and alerts"]
+    E -->|"new issue"| D
   </pre>
   <figcaption>Architecture of a client-side logging and monitoring system, from the browser SDK to dashboards and alerts</figcaption>
 </figure>

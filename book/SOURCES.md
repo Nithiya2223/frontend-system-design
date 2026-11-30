@@ -137,3 +137,42 @@ Browser quotas and eviction rules; cookie size and count limits; third-party coo
 Ran and produced the numbers quoted: cache-algorithms, cache-patterns, relational-vs-document, safe-storage, normalize, etag-validation, mini-cdn, query-cache, optimistic-update, cache-keys, store, persist-store, url-state, layered-store, chat-cache, cookie-session, local-storage, session-storage, cookies, indexeddb (with mini-idb), offline-outbox, storage-quota, cache-api, sw-update-flow.
 Syntax-checked only: sw-offline-fallback.js, workbox-sw.js, workbox-build.config.js, idb-and-dexie.js.
 Not parsed or run (no JSX or TypeScript tooling and no npm): react-query-example.jsx, state-examples.jsx, signal-store.ts.
+
+## Chapter 5: Logging and Monitoring
+
+All prose, code and diagrams are original. Facts below describe public standards and documentation. Product details (features, prices, option names) change often and are marked VERIFY in the text. Several vendor pages were not opened from the sandbox.
+
+### Facts and where they come from
+| Fact in the chapter | Source (VERIFY before quoting in writing) |
+|---|---|
+| Alert on symptoms, not causes. SLI, SLO, SLA and error budget definitions | Google SRE book, "Monitoring Distributed Systems" and "Service Level Objectives" |
+| Multi-window burn-rate alerts (14.4x over 1 h and 5 min, 6x over 6 h and 30 min) | Google SRE Workbook, "Alerting on SLOs" |
+| Blameless post-mortem structure | Google SRE book, "Postmortem Culture: Learning from Failure" |
+| `traceparent` header: version, trace id, parent span id, flags | W3C Trace Context specification |
+| Logs, metrics, traces, resources, collector, OTLP | OpenTelemetry documentation |
+| `sendBeacon` and `fetch` keepalive survive page unload. `unload` is unreliable. Shared keepalive size limit of about 64 KB | MDN (Navigator.sendBeacon, Page Visibility API), web.dev. The limit is marked VERIFY |
+| Cross-origin scripts report only "Script error." without `crossorigin` and CORS | MDN (`Window.error` event, CORS settings attributes) |
+| Source map format (version 3, VLQ mappings, `sourcesContent`) and Node's `SourceMap` reader | Source map specification, Node.js `module.SourceMap` documentation |
+| Tool comparison (Sentry, Datadog RUM, New Relic, LogRocket, Grafana and Prometheus, ELK, Google Analytics) | General knowledge of each product's focus. Features and pricing not checked against live pages. Marked VERIFY |
+
+### Concept credits for redrawn diagrams
+Every diagram was drawn again from scratch (Mermaid or a table). No image was copied or embedded. License status of the originals was not checked.
+
+| Figure (chapter 5) | Idea taken from |
+|---|---|
+| Observability loop | Google SRE book (monitoring and incident cycle) |
+| Three pillars | OpenTelemetry signals documentation, Google SRE book |
+| Telemetry pipeline | OpenTelemetry documentation (instrument, export, collect) |
+| Distributed trace across UI and services | OpenTelemetry documentation, W3C Trace Context |
+| Error tracking flow with source maps | Sentry documentation (source maps, releases), MDN |
+| SLI, SLO, SLA table | Google SRE book and Workbook |
+| Post-mortem template | Google SRE book |
+
+### Items marked VERIFY in Chapter 5
+Vendor features, hosting options and cost models; the keepalive size limit; Global Privacy Control and consent rules (not legal advice); the OpenTelemetry browser SDK status and package names; Sentry SDK option names; Grafana Faro and the way browsers send data to Prometheus; every external link.
+
+### Code verification for Chapter 5 (Node 22, Playwright with Chromium, sandbox without network)
+Ran and produced the numbers quoted: structured-logger, sampling, error-grouping, source-map-demo, api-error-handling, trace-fetch, consent-gate, sli-slo, anomaly-detection, alert-dedupe, release-health, ingest-server, global-error-handler, batched-logger with unload-delivery, replay-recorder with replay-demo.
+Syntax-checked only: opentelemetry-web.js, sentry-init.js.
+Not parsed or run (no JSX or TypeScript tooling and no npm): ErrorBoundary.jsx, angular-error-handler.ts.
+Simulations (SLO, anomaly, alerts, rollout) use seeded random numbers, so they show the shape of the effect and are not measurements of a real system.

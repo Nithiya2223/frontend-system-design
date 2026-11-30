@@ -97,3 +97,6 @@ Source: `src/chapters/03-performance.html`. Runnable examples: `code/03-performa
 
 ## Chapter 4 (Database and Caching)
 Source: `src/chapters/04-database-caching.html`. Runnable examples: `code/04-database-caching/` (see its README). Preview PDFs without rendered diagrams: `output/PREVIEW-Chapter-04-database-caching-NO-DIAGRAMS.pdf` and `output/PREVIEW-Frontend-System-Design-Book-NO-DIAGRAMS.pdf` (Chapters 1 to 4). The real PDFs need `npm install && npm run build` on a machine with npm access.
+
+## Chapter 5 (Logging and Monitoring)
+Source: `src/chapters/05-logging-monitoring.html`. Runnable examples: `code/05-logging-monitoring/` (see its README). Preview PDFs without rendered diagrams: `output/PREVIEW-Chapter-05-logging-monitoring-NO-DIAGRAMS.pdf` and `output/PREVIEW-Frontend-System-Design-Book-NO-DIAGRAMS.pdf` (Chapters 1 to 5). The real PDFs need `npm install && npm run build` on a machine with npm access.
