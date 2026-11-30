@@ -959,3 +959,1096 @@ flowchart TB
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 5.5 -->
+<h2 id="s5-tools">Monitoring tools landscape</h2>
+<p class="overview">There are many products for frontend observability, and they overlap. This topic sorts them by the question they answer, compares seven well-known ones, explains hosted versus self-hosted and the common cost models, and gives a way to decide between building a logging pipeline and buying one. Product features and prices change often, so the comparison describes what each is built for, and details are marked VERIFY.</p>
+
+<h3 id="s5-landscape">The landscape: what each tool is best at</h3>
+<p>
+  Start with the question, not the product (<a class="figref" href="#f5-tool-questions"></a>). Tools grew from different roots: some from <strong>error tracking</strong>, some from <strong>server monitoring</strong> that added a browser agent, some from <strong>product analytics</strong>, and some from <strong>open-source metrics and logs</strong>. Each is strongest in the area where it started, and most now claim to cover everything, which is why you must check the depth of the part you need.
+</p>
+<figure class="diagram" id="f5-tool-questions">
+  <table class="stack">
+    <thead><tr><th>Your question</th><th>Category</th><th>Examples</th></tr></thead>
+    <tbody>
+      <tr><td>Which bug, in which release, for how many users?</td><td>Error tracking</td><td>Sentry, and the error features of most RUM tools</td></tr>
+      <tr><td>How fast is it for real users, and what is slow?</td><td>Real user monitoring and APM</td><td>Datadog RUM, New Relic Browser, Sentry performance</td></tr>
+      <tr><td>What did the user see and do before the problem?</td><td>Session replay</td><td>LogRocket, and the replay features in Sentry, Datadog and others</td></tr>
+      <tr><td>What do users do, where do they drop off?</td><td>Product analytics</td><td>Google Analytics, and tools such as Amplitude or Mixpanel</td></tr>
+      <tr><td>What is the trend of my own numbers, with my own alert rules?</td><td>Metrics and dashboards</td><td>Prometheus and Grafana</td></tr>
+      <tr><td>Can I search all my logs, and keep them under my control?</td><td>Log search</td><td>The ELK stack (Elasticsearch, Logstash, Kibana), Grafana Loki</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Observability questions mapped to the tool category and some examples</figcaption>
+</figure>
+<p>
+  <a class="figref" href="#f5-landscape"></a> compares the seven tools named in the outline. Read the "best at" column as the reason to choose it, and the "weak spot" column as the reason to pair it with something else. For example, Prometheus pulls (scrapes) metrics from servers, and a browser cannot be scraped, so frontend data must reach it through an ingestion service or an agent such as Grafana's browser SDK, Faro (VERIFY). And Google Analytics tells you what users do but is not an error tracker.
+</p>
+<figure class="diagram" id="f5-landscape">
+  <table class="stack wide">
+    <thead><tr><th>Tool</th><th>Best at</th><th>Hosted or self-hosted</th><th>Typical cost model</th><th>Weak spot</th></tr></thead>
+    <tbody>
+      <tr><td>Sentry</td><td>Error tracking with source maps, releases, breadcrumbs and issue grouping. Also performance and replay</td><td>Both: hosted service, and a self-hostable open-source core</td><td>By event volume and plan</td><td>Not a general log or infrastructure platform</td></tr>
+      <tr><td>Datadog RUM</td><td>Frontend inside a full-stack platform: RUM, traces, logs and infrastructure in one place, with trace links from browser to backend</td><td>Hosted</td><td>By sessions, plus other products by usage</td><td>Cost grows quickly at volume. Platform lock-in</td></tr>
+      <tr><td>New Relic</td><td>Full-stack APM and browser monitoring with one data platform</td><td>Hosted</td><td>By data ingested and users</td><td>Frontend error workflow less specialised than a dedicated tracker</td></tr>
+      <tr><td>LogRocket</td><td>Session replay with network and console logs, to see what the user saw</td><td>Hosted</td><td>By sessions</td><td>Privacy review needed. Less depth for backend telemetry</td></tr>
+      <tr><td>Grafana and Prometheus (with Loki, Tempo)</td><td>Dashboards and alerting on metrics, logs and traces you control</td><td>Open source, self-hosted, or Grafana Cloud</td><td>Free to self-host. Hosted by usage</td><td>You run it. Browsers need an ingestion path. No built-in error grouping</td></tr>
+      <tr><td>ELK stack</td><td>Powerful log search and analysis over large volumes</td><td>Self-hosted, or Elastic Cloud</td><td>Infrastructure and operations, or cloud by usage</td><td>Heavy to operate. You build the frontend pipeline and grouping</td></tr>
+      <tr><td>Google Analytics</td><td>Audience, traffic and funnels: what users do</td><td>Hosted</td><td>Free tier, paid enterprise</td><td>Not error or performance diagnosis. Sampling and consent constraints</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Seven monitoring tools compared: strengths, hosting, cost model and weak spot (details may have changed, VERIFY)</figcaption>
+</figure>
+
+<h3 id="s5-hosted">Hosted or self-hosted, and how tools charge</h3>
+<p>
+  <strong>Hosted</strong> (SaaS) tools are running in minutes, and the vendor handles scaling, upgrades and storage. <strong>Self-hosted</strong> tools keep data in your network and avoid per-event fees, at the cost of operating them: capacity planning, upgrades, backups and on-call for the monitoring system itself, which must stay up exactly when everything else is failing. <a class="figref" href="#f5-hosted"></a> sets out the trade-off.
+</p>
+<figure class="diagram" id="f5-hosted">
+  <table class="stack">
+    <thead><tr><th></th><th>Hosted</th><th>Self-hosted</th></tr></thead>
+    <tbody>
+      <tr><td>Time to start</td><td>Minutes</td><td>Days to weeks</td></tr>
+      <tr><td>Operations</td><td>The vendor</td><td>Your team, including upgrades and scaling</td></tr>
+      <tr><td>Cost shape</td><td>Grows with usage, predictable per plan, can spike</td><td>Mostly infrastructure and people, flat per unit of data</td></tr>
+      <tr><td>Data control and residency</td><td>Data goes to the vendor (agreements, region choice)</td><td>Stays in your network</td></tr>
+      <tr><td>Features</td><td>Newest features, support</td><td>Core features, you assemble the rest</td></tr>
+      <tr><td>Ad blockers</td><td>Vendor domains are often blocked, so use a tunnel or proxy</td><td>First-party domain is easy</td></tr>
+      <tr><td>Fits</td><td>Small and medium teams, fast start</td><td>Strict compliance, very high volume, in-house platform teams</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Hosted and self-hosted monitoring compared</figcaption>
+</figure>
+<p>
+  Know the <strong>cost models</strong>, because the bill is what usually forces a change of tool (<a class="figref" href="#f5-cost-models"></a>). Pricing differs and changes, so the table shows the shapes and the way each one grows.
+</p>
+<figure class="diagram" id="f5-cost-models">
+  <table class="stack">
+    <thead><tr><th>Model</th><th>Charged by</th><th>Grows when</th><th>How to control it</th></tr></thead>
+    <tbody>
+      <tr><td>Per event</td><td>Number of errors or logs accepted</td><td>A bug loops, or a release is broken</td><td>Rate limits, sampling, ignore rules, spike protection</td></tr>
+      <tr><td>Per session</td><td>Number of tracked user sessions</td><td>Traffic grows</td><td>Sample sessions, track only key flows, replay only on errors</td></tr>
+      <tr><td>Per data volume (GB)</td><td>Bytes ingested and retained</td><td>Events get bigger or more numerous</td><td>Drop debug, trim fields, shorter retention</td></tr>
+      <tr><td>Per seat</td><td>Number of users of the tool</td><td>More people need access</td><td>Shared views, role design</td></tr>
+      <tr><td>Per host or per unit of infrastructure</td><td>Servers or containers</td><td>Backend fleet grows (less relevant to browsers)</td><td>Right-size the agents</td></tr>
+      <tr><td>Flat or open source</td><td>Your infrastructure and time</td><td>Operations effort</td><td>Automation, managed services</td></tr>
+    </tbody>
+  </table>
+  <figcaption>How monitoring products are charged, and what makes the bill grow</figcaption>
+</figure>
+
+<h3 id="s5-build-buy">Build or buy: a custom pipeline or a vendor</h3>
+<p>
+  Building means an SDK in the app, an ingestion service, a queue, storage and dashboards. It is easy to start (the example in <a class="secref" href="#s5-worked"></a> is a few hundred lines) and hard to finish: grouping, source map handling, release health, replay, alerting, access control and retention each take work, and keeping them running is a permanent cost. <strong>Buying</strong> gives those features on day one. A fair comparison counts engineering time, on-call load and opportunity cost, not just the invoice.
+</p>
+<figure class="diagram" id="f5-build-buy">
+  <pre class="mermaid">
+flowchart TB
+  A["Need frontend observability"] -->|"ask"| B{"Strict data rules or very high volume?"}
+  B -->|"no"| C["Buy: hosted error tracker plus RUM"]
+  B -->|"yes"| D{"A platform team to run it?"}
+  D -->|"yes"| E["Self-host an open-source stack"]
+  D -->|"no"| F["Buy with a region, a proxy and strong scrubbing"]
+  C -->|"cost grows past a limit"| G["Add sampling first, then revisit"]
+  </pre>
+  <figcaption>A decision path for building or buying frontend observability</figcaption>
+</figure>
+<figure class="diagram" id="f5-build-buy-table">
+  <table class="stack">
+    <thead><tr><th>Choose to build when</th><th>Choose to buy when</th></tr></thead>
+    <tbody>
+      <tr><td>Rules forbid sending data to a third party</td><td>You need results this month, with a small team</td></tr>
+      <tr><td>Volume is so high that per-event pricing costs more than a team</td><td>You want error grouping, source maps and release health without writing them</td></tr>
+      <tr><td>You already run a metrics and logging platform and only need a browser ingestion path</td><td>Nobody wants to be on call for the monitoring system</td></tr>
+      <tr><td>You need custom events tied closely to your own data model</td><td>The product needs replay, tracing and alerts together</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Signals that point toward building or toward buying</figcaption>
+</figure>
+<p>
+  A middle path is common and often best: <strong>buy the commodity parts</strong> (error tracking, replay) and <strong>build the thin ones</strong> that are specific to you (a first-party collector in front of the vendor, business metrics into your existing data platform). Whichever you choose, keep your own instrumentation behind a small <strong>wrapper</strong> (<code>logger.error(...)</code>) so that changing the vendor means changing one file, not every call site.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Compare Sentry, Datadog RUM, LogRocket and Google Analytics. When would you use each?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> They answer different questions. Sentry finds and groups errors, Datadog RUM puts frontend data in a full-stack platform, LogRocket shows what the user saw, and Google Analytics shows what users do.</p>
+<ul>
+  <li><strong>Sentry:</strong> error tracking with source maps, releases, breadcrumbs and issue grouping. My first choice for "what is broken and for whom". Hosted, with a self-hostable core.</li>
+  <li><strong>Datadog RUM:</strong> performance and errors next to backend traces, logs and infrastructure, so a slow click can be followed into a service. Best when the company already uses Datadog. Priced by sessions.</li>
+  <li><strong>LogRocket:</strong> session replay with console and network logs, to reproduce what cannot be reproduced. It needs privacy review and masking.</li>
+  <li><strong>Google Analytics:</strong> traffic, funnels and audience. It is not for diagnosing errors or performance.</li>
+</ul>
+<p><strong>In practice.</strong> A typical setup is an error tracker plus RUM, replay on error sessions only, and analytics for the product team. Overlap is common, so I avoid paying twice for the same signal.</p>
+<p><strong>What I check.</strong> Depth in the area I need, pricing at my volume, privacy controls, source map support and whether it can start from a first-party domain.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why not use Google Analytics for errors? (It is not built for grouping, stack traces or releases, and sampling and consent affect its numbers.)</li>
+  <li>How do you avoid vendor lock-in? (A thin logger wrapper, OpenTelemetry where possible and a first-party collector.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How are monitoring tools priced, and how do you keep the cost under control?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> By events, sessions, data volume, seats, or infrastructure. The bill grows with traffic and with bugs, so I control volume at the source.</p>
+<ul>
+  <li><strong>Per event:</strong> errors or logs. A loop in one release can burn the quota, so I rate limit by fingerprint and use spike protection.</li>
+  <li><strong>Per session:</strong> RUM and replay. I sample sessions, replay only error sessions, and track only the key flows.</li>
+  <li><strong>Per GB:</strong> logs and traces. I drop debug, trim fields, shorten retention and use tiers.</li>
+  <li><strong>Per seat:</strong> design access so that the people who need it have it, without buying a seat for everyone.</li>
+  <li><strong>Self-hosted:</strong> no per-unit fee, but you pay in infrastructure and on-call.</li>
+</ul>
+<p><strong>Controls I always add.</strong> Client-side sampling by session with all errors kept, ignore rules for extension and third-party noise, de-duplication, and a budget alert on the usage itself. In my estimate for 100,000 sessions a day, level filtering and sampling cut the log volume about 18-fold.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What do you do when one broken release uses a month of quota in a day? (Rate limits and spike protection, an alert on usage, and a kill switch for noisy instrumentation.)</li>
+  <li>Is cheaper always better? (No. Losing the one event that explains an outage costs more than the saving.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. When would you build a custom logging pipeline instead of buying one?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> When data rules forbid third parties, when volume makes per-event pricing more expensive than a team, or when you already run a platform and only need a browser path into it. Otherwise buy.</p>
+<ul>
+  <li><strong>What building involves:</strong> an SDK with batching and redaction, an ingestion service that validates, rate limits and deduplicates, a queue, storage, dashboards, alerts, source map handling, grouping, access control and retention.</li>
+  <li><strong>The hidden cost:</strong> the first version is easy. Grouping, release health and replay take years to get right, and the system needs its own on-call.</li>
+  <li><strong>Buying:</strong> those features on day one, at a price that grows with usage, plus data-sharing and lock-in concerns.</li>
+  <li><strong>Middle path:</strong> buy error tracking and replay, build a first-party collector and business metrics. Wrap the vendor SDK in your own logger.</li>
+</ul>
+<p><strong>How I decide.</strong> I compare engineer time and on-call load with the invoice, and I check compliance. For a small or medium team, I buy, and I revisit when volume or rules change.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What must a custom ingestion service do? (Validate, authenticate the public key, rate limit per client, deduplicate, enrich and queue before heavy work.)</li>
+  <li>How do you make a later switch cheap? (One logger module, a versioned event schema, and OpenTelemetry for traces.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 5.6 -->
+<h2 id="s5-alerting">Alerting</h2>
+<p class="overview">Data nobody looks at does not protect users. Alerts turn data into action. This topic covers what to alert on, thresholds versus anomaly detection, SLIs, SLOs, SLAs and error budgets, severity and routing, how to avoid alert fatigue, and the runbooks and dashboards that make an alert usable.</p>
+
+<h3 id="s5-what-alert">What to alert on</h3>
+<p>
+  The most useful rule comes from the Google SRE book: <strong>alert on symptoms that users experience, not on causes</strong>. "The checkout error rate is 4%" is a symptom: a person must act. "CPU is at 80%" is a cause that may or may not hurt anyone, so it belongs on a dashboard. For a frontend, the symptoms are in <a class="figref" href="#f5-alert-what"></a>. Each should be a rate or a ratio (not a raw count), measured per release and per route, so that it means the same thing at 2 a.m. and at lunchtime.
+</p>
+<figure class="diagram" id="f5-alert-what">
+  <table class="stack">
+    <thead><tr><th>Signal</th><th>Alert when</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>JavaScript error rate</td><td>Errors per session rise above normal, or a new issue appears in the latest release</td><td>Use affected sessions, not raw events. Ignore known noise</td></tr>
+      <tr><td>Crash-free sessions</td><td>The share of sessions without a fatal error falls below the target</td><td>Compare to the previous release during a rollout</td></tr>
+      <tr><td>API failure rate</td><td>5xx and network failures per endpoint rise</td><td>Client view of the backend, includes what the server cannot see (CDN, DNS)</td></tr>
+      <tr><td>Web Vitals regression</td><td>p75 LCP, INP or CLS crosses its threshold (see Chapter 3, <a class="secref" href="#s3-cwv"></a>)</td><td>Field data, per device class. Alerts need enough sessions to be stable</td></tr>
+      <tr><td>Availability</td><td>A synthetic check cannot load the page or log in</td><td>Catches "the script never ran", which sends no telemetry</td></tr>
+      <tr><td>Business metrics</td><td>Checkouts started, orders completed, sign-ups per minute drop below the expected range</td><td>The ultimate symptom. Catches failures that throw no error</td></tr>
+      <tr><td>Telemetry health</td><td>Events received fall sharply, or the failed batch rate rises</td><td>Silence is a signal: a broken logger looks like a quiet day</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What to alert on in a frontend application, and how</figcaption>
+</figure>
+<p>
+  A <strong>synthetic check</strong> deserves a note. It is a scripted browser that loads the page and runs a key flow from outside, every few minutes, from several regions. It catches the failures real-user telemetry cannot: a script that fails to load never reports itself. And a drop in the <strong>business metric</strong> is the final safety net: if orders fall, something is wrong, even if every technical alert is quiet.
+</p>
+
+<h3 id="s5-thresholds">Thresholds and anomaly detection</h3>
+<p>
+  A <strong>static threshold</strong> ("alert if errors exceed 90 per hour") is simple, predictable and easy to explain, and it fails when traffic varies. A threshold set to catch a night-time problem fires every afternoon, and one set to ignore the afternoon never notices the night. <strong>Anomaly detection</strong> compares the current value with what is <em>normal for this moment</em>, usually the same hour on previous days, and alerts when it is far outside the usual spread. <a class="figref" href="#f5-thresholds"></a> compares the approaches.
+</p>
+<figure class="diagram" id="f5-thresholds">
+  <table class="stack">
+    <thead><tr><th>Approach</th><th>Strength</th><th>Weakness</th><th>Use for</th></tr></thead>
+    <tbody>
+      <tr><td>Static threshold</td><td>Simple, predictable, explainable</td><td>Fires on daily peaks, misses night problems</td><td>Hard limits: availability, a ratio that must stay above a fixed value</td></tr>
+      <tr><td>Rate or ratio threshold</td><td>Independent of traffic</td><td>Noisy when the denominator is small</td><td>Error rate, crash-free sessions, with a minimum sample size</td></tr>
+      <tr><td>Seasonal baseline</td><td>Follows daily and weekly patterns</td><td>Needs history. Holidays and launches confuse it</td><td>Traffic, orders, error counts with a daily cycle</td></tr>
+      <tr><td>Statistical or machine learning detection</td><td>Finds shifts nobody wrote a rule for</td><td>Hard to explain, can be noisy, needs tuning</td><td>Large estates with many metrics</td></tr>
+      <tr><td>Burn rate on an SLO</td><td>Tied to user impact and to a budget</td><td>Needs a defined SLO</td><td>The main paging alerts (next section)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Ways to decide that a metric is bad, from simple thresholds to anomaly detection</figcaption>
+</figure>
+<p>
+  The script builds eight days of hourly error counts with a daily cycle (about 20 at night, about 100 at the afternoon peak), and a bad release on the last night that adds 45 errors from 02:00 to 04:00. The static threshold of 90 never fired at night, because 65 errors is below it, and it fired 21 times on normal afternoon load. A baseline that compares each hour with the same hour on the previous three days fired three times, exactly for the three bad hours. The cost is more machinery and a need for enough history, so many teams use ratios with a sample-size minimum for most alerts and anomaly detection for the metrics with strong daily shape.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/anomaly-detection.js"></code></pre>
+
+<h3 id="s5-slo">SLI, SLO, SLA and error budgets</h3>
+<p>
+  An <strong>SLI</strong> (service level indicator) is a measurement of something users care about, such as "the share of checkout requests that succeed". An <strong>SLO</strong> (objective) is the target for it, such as 99.9% over 30 days. An <strong>SLA</strong> (agreement) is a contract with consequences, often money, if a promise is missed, and it is normally looser than the internal SLO so that you notice before you pay. The gap between the SLO and 100% is the <strong>error budget</strong>: a 99.9% target allows 0.1% of requests to fail, about 43 minutes of full outage in 30 days. The budget turns reliability into a decision tool: while budget remains, ship features. When it is nearly spent, slow down and fix reliability.
+</p>
+<figure class="diagram" id="f5-slo-table">
+  <table class="stack">
+    <thead><tr><th>Term</th><th>Frontend example</th><th>Who owns it</th></tr></thead>
+    <tbody>
+      <tr><td>SLI</td><td>Share of page views without an uncaught error. Share of sessions with p75 LCP under 2.5 s. Share of checkouts that complete</td><td>Engineering</td></tr>
+      <tr><td>SLO</td><td>99.5% of sessions error-free over 28 days. 75% of page views with a good LCP</td><td>Engineering with product</td></tr>
+      <tr><td>SLA</td><td>A contract promising 99.9% availability, with credits if missed</td><td>Business and legal</td></tr>
+      <tr><td>Error budget</td><td>0.5% of sessions may have errors this month. Used so far: 60%</td><td>Everyone: it drives priorities</td></tr>
+      <tr><td>Burn rate</td><td>Speed of spending the budget: 1 means exactly on plan, 14.4 means a 30-day budget is gone in about two days</td><td>On-call engineers</td></tr>
+    </tbody>
+  </table>
+  <figcaption>SLI, SLO, SLA, error budget and burn rate with frontend examples</figcaption>
+  <p class="credit">Concept: the definitions in Google's Site Reliability Engineering book ("Service Level Objectives") and the SRE Workbook chapter on alerting on SLOs. Redrawn from scratch as a new table, nothing copied.</p>
+</figure>
+<p>
+  <strong>Burn-rate alerts</strong> page when the budget is being spent too fast, using two windows: a long one to confirm that it is real and a short one to confirm that it is still happening. The script simulates 30 days of an API at a 99.9% SLO. There is a 40-minute outage in which 5% of requests fail, and a 6-hour slow burn at 1%. The background rate is 0.04%, so the whole month used 61% of the budget. The naive alert "page if the error rate in the last minute is above 0.1%" fired <strong>1,613 times</strong>, because with 1,000 requests a minute a couple of failures is enough to cross it. The burn-rate alert (14.4 times over one hour and five minutes, or 6 times over six hours and 30 minutes) fired <strong>twice</strong>: 16 minutes into the outage and about 3.5 hours into the slow burn, one page for each real incident and nothing else. The trade-off is detection delay, because the long window needs time to fill, and the very slow burns are handled by a ticket-level rule over days instead of a page.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/sli-slo.js"></code></pre>
+
+<h3 id="s5-severity">Severity levels and alert routing</h3>
+<p>
+  Not every problem deserves to wake someone. Assign a <strong>severity</strong> that says how fast a human must respond, and route each severity to a matching channel (<a class="figref" href="#f5-severity"></a>). The test for "page someone" has three parts: it is <em>urgent</em>, it is <em>actionable</em> by a person, and it <em>affects users now</em>. If any is missing, it should be a message or a ticket.
+</p>
+<figure class="diagram" id="f5-severity">
+  <table class="stack">
+    <thead><tr><th>Severity</th><th>Meaning</th><th>Example</th><th>Channel and response</th></tr></thead>
+    <tbody>
+      <tr><td>SEV1 (critical)</td><td>Major user impact now, or money or data at risk</td><td>Checkout failing for most users, a blank page after a release</td><td>Page the on-call (PagerDuty or similar), respond in minutes, incident process</td></tr>
+      <tr><td>SEV2 (high)</td><td>Significant impact on a part of users or a key feature</td><td>One browser broken, a payment method failing</td><td>Page in working hours, or a high-priority channel message, respond in an hour</td></tr>
+      <tr><td>SEV3 (medium)</td><td>Limited impact, workaround exists</td><td>An error spike on a minor page, a slow-burn budget alert</td><td>Chat channel and a ticket, handle the same day</td></tr>
+      <tr><td>SEV4 (low)</td><td>No user impact, or only a trend</td><td>A growing bundle size, a new warning</td><td>Ticket or a weekly digest, no interruption</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Severity levels, examples and the way each is routed</figcaption>
+</figure>
+<figure class="diagram" id="f5-routing">
+  <pre class="mermaid">
+flowchart TB
+  A["Alert fires"] -->|"group and de-duplicate"| S{"Severity?"}
+  S -->|"SEV1"| P["Page the on-call"]
+  S -->|"SEV2 or SEV3"| C["Team chat channel"]
+  S -->|"SEV4"| T["Ticket or digest"]
+  P -->|"no acknowledgement in 5 min"| E["Escalate to the backup"]
+  P -->|"acknowledged"| I["Open an incident, link the runbook"]
+  </pre>
+  <figcaption>Alert routing: severity decides the channel, and an unanswered page escalates</figcaption>
+</figure>
+<p>
+  Routing should be to a <strong>team's on-call rotation</strong>, not to a person. Every alert has an <strong>owner</strong> and a link to a runbook. The routing tool (PagerDuty, Opsgenie or a chat integration) provides schedules, escalation, acknowledgement and maintenance windows, and it should be tested regularly, since a page that goes to a person who left the company is the worst way to find out.
+</p>
+
+<h3 id="s5-fatigue">Alert fatigue and how to avoid it</h3>
+<p>
+  <strong>Alert fatigue</strong> is what happens when people receive so many alerts that they stop reacting, and it is how real incidents are missed: the page that matters looks like the 30 before it. The causes are a few common ones. Alerts on causes and not symptoms. Thresholds that flap around their limit. Many alerts for one incident. Alerts nobody owns or can act on. <a class="figref" href="#f5-fatigue"></a> lists the fixes.
+</p>
+<figure class="diagram" id="f5-fatigue">
+  <table class="stack">
+    <thead><tr><th>Cause</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td>Alerts on causes (CPU, one error)</td><td>Alert on user-facing symptoms and SLO burn. Keep causes on dashboards</td></tr>
+      <tr><td>Flapping around a threshold</td><td>Require the condition for several consecutive minutes, and add hysteresis (a lower limit to clear than to fire)</td></tr>
+      <tr><td>One incident, many alerts</td><td>Group alerts by service and incident, and send one notification</td></tr>
+      <tr><td>Repeated notifications</td><td>A cooldown after sending, and a reminder only if not acknowledged</td></tr>
+      <tr><td>Small samples</td><td>Minimum number of sessions before a rate can alert</td></tr>
+      <tr><td>No owner or no action</td><td>Delete the alert, or assign an owner and a runbook step</td></tr>
+      <tr><td>Never reviewed</td><td>A monthly review: which alerts fired, which led to action, which to remove or tune</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Causes of alert fatigue and the fix for each</figcaption>
+</figure>
+<p>
+  The script makes the effect concrete. Over three hours, a flapping error-rate alert, a flapping Web Vitals alert and a real 30-minute incident produced 185 raw alert evaluations. After requiring three consecutive breaches, grouping the three critical alerts of one service into a single incident and adding a 30-minute cooldown, the humans received <strong>7 notifications</strong>: five channel messages for the warnings, and <strong>one page</strong>, at minute 102, for the real incident that began at minute 100. The rule that mattered was grouping: three simultaneous critical alerts became one incident and one page.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/alert-dedupe.js"></code></pre>
+<p>
+  A healthy measure is the <strong>actionable rate</strong>: the share of pages that needed a human to act. If it is low, tune or delete. And protect the on-call person: a rotation with enough people, a quiet hours policy for non-urgent alerts, and the right to delete alerts that do not help.
+</p>
+
+<h3 id="s5-runbooks">Runbooks and dashboards</h3>
+<p>
+  An alert at 3 a.m. is only useful if the person who receives it knows what to do. A <strong>runbook</strong> is a short, linked document for one alert that says what it means, how to check its impact, the first steps, the way to mitigate, and who to ask. Write it for someone who is tired, new to the system and in a hurry (<a class="figref" href="#f5-runbook"></a>). Every page should link to one, and a runbook that was not used in an incident should be reviewed anyway.
+</p>
+<figure class="diagram" id="f5-runbook">
+  <table class="stack">
+    <thead><tr><th>Section</th><th>Content</th><th>Example for "checkout error rate high"</th></tr></thead>
+    <tbody>
+      <tr><td>What it means</td><td>One sentence, and the user impact</td><td>More than 2% of checkout sessions have an error. Users cannot pay</td></tr>
+      <tr><td>Check impact</td><td>Which dashboard, which filters</td><td>Open the checkout dashboard. Filter by release, browser and payment method</td></tr>
+      <tr><td>First steps</td><td>Ordered checks</td><td>Was there a release or a flag change in the last hour? Is one browser or one release affected?</td></tr>
+      <tr><td>Mitigate</td><td>Safe actions with commands or links</td><td>Turn off the <code>new-checkout</code> flag. Roll back release X. Pause the rollout</td></tr>
+      <tr><td>Escalate</td><td>Who to call and when</td><td>Payments team on-call if the payment API shows 5xx</td></tr>
+      <tr><td>Afterwards</td><td>What to record</td><td>Open an incident, note timeline and actions</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The sections of a runbook, with an example for one frontend alert</figcaption>
+</figure>
+<p>
+  <strong>Dashboards</strong> answer "how is it now, and what changed?", and should be built for a purpose, not as a wall of every chart. A useful set has one <strong>overview</strong> (the SLIs against their SLOs and the budget left, with release markers on the charts), one per <strong>user journey</strong> (login, search, checkout) with error rate, latency and the business metric together, and a <strong>drill-down</strong> by release, browser, device and route for diagnosis. Show the same numbers that the alerts use, so that what pages you is what you see. Put <strong>deploy and flag changes as markers</strong> on every chart: "what changed" is the first question in any incident.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What would you alert on for a frontend application?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Symptoms that users feel, as ratios, tied to SLOs: error rate or crash-free sessions, API failure rate, Web Vitals regressions, availability from a synthetic check, and business metrics such as checkout completion.</p>
+<ul>
+  <li><strong>Errors:</strong> affected sessions per release and route, and a new issue in the latest release.</li>
+  <li><strong>API failures:</strong> 5xx and network failures per endpoint, as seen by clients.</li>
+  <li><strong>Performance:</strong> p75 LCP, INP and CLS by device class, with a minimum sample size.</li>
+  <li><strong>Availability:</strong> a synthetic browser that loads the page and runs a key flow, since a script that fails to load sends no telemetry.</li>
+  <li><strong>Business:</strong> orders or checkouts per minute below the expected range. This catches failures that throw no error.</li>
+  <li><strong>Telemetry health:</strong> events received falling sharply.</li>
+</ul>
+<p><strong>What I do not alert on.</strong> Raw counts, causes such as CPU, single errors, or anything nobody can act on. Those belong on dashboards.</p>
+<p><strong>How.</strong> Burn-rate alerts on the SLO for pages, lower-severity messages for slow burns, with a runbook link in every alert.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why ratios, not counts? (Traffic changes. A count that is alarming at night is normal at noon.)</li>
+  <li>How do you catch a failure that sends no error? (Business metrics and synthetic checks.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Explain SLI, SLO, SLA and error budget. How do you alert on them?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> An SLI is a measurement users care about, an SLO is the target for it, an SLA is a contract with consequences, and the error budget is the failure the SLO allows. I page when the budget burns too fast.</p>
+<ul>
+  <li><strong>SLI:</strong> for example, the share of checkout requests that succeed.</li>
+  <li><strong>SLO:</strong> 99.9% over 30 days, so the budget is 0.1% of requests, about 43 minutes of full outage.</li>
+  <li><strong>SLA:</strong> an external promise with penalties, set looser than the SLO so that I notice first.</li>
+  <li><strong>Budget as a tool:</strong> with budget left, ship features. With it nearly gone, focus on reliability.</li>
+</ul>
+<p><strong>Alerting.</strong> A burn rate of 1 spends the budget exactly on plan. I page on a fast burn (for example 14.4 times over one hour and five minutes, confirmed by the short window) and on a slower, longer one (6 times over six hours and 30 minutes). Slower burns create tickets.</p>
+<p><strong>Evidence.</strong> In my simulation a naive "error rate above 0.1% in a minute" rule paged 1,613 times in a month, while the burn-rate rule paged twice, once for each real incident, 16 minutes into the outage.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is the downside? (Detection delay, since the long window must fill, and you must define a good SLI.)</li>
+  <li>Why two windows? (The long one filters noise, the short one stops the alert soon after recovery.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. What is alert fatigue and how do you prevent it?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Alert fatigue is people ignoring alerts because there are too many that do not need action, which is how real incidents get missed. I prevent it by alerting only on actionable symptoms, grouping, damping and reviewing.</p>
+<ul>
+  <li><strong>Symptoms, not causes:</strong> page on user impact and SLO burn.</li>
+  <li><strong>Damping:</strong> require several consecutive breaches, add hysteresis, and set a minimum sample size.</li>
+  <li><strong>Grouping:</strong> several alerts from one incident become one notification.</li>
+  <li><strong>Cooldown:</strong> do not repeat a notification that is already acknowledged.</li>
+  <li><strong>Severity routing:</strong> only SEV1 pages. Others go to chat or a ticket.</li>
+  <li><strong>Ownership and runbooks:</strong> every alert has an owner and a first step. Alerts without either are removed.</li>
+  <li><strong>Review:</strong> track the actionable rate, and prune monthly.</li>
+</ul>
+<p><strong>Evidence.</strong> In my simulation 185 raw evaluations in three hours became 7 notifications and one page for the real incident.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you know an alert is good? (It fires rarely, a person acts on it and the action helps.)</li>
+  <li>How do you protect the on-call engineer? (Enough people in the rotation, quiet hours for non-urgent alerts, and the authority to remove bad alerts.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. Thresholds or anomaly detection? What are runbooks and dashboards for?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I use ratio thresholds and SLO burn for most alerts, because they are predictable and explainable, and seasonal anomaly detection for metrics with strong daily shape. Runbooks and dashboards make an alert actionable.</p>
+<ul>
+  <li><strong>Static thresholds:</strong> good for hard limits such as availability. They fail where traffic varies.</li>
+  <li><strong>Seasonal baselines:</strong> compare with the same hour on earlier days. In my test, a static limit of 90 never fired on a night-time regression of about 65 errors, and fired 21 times on normal afternoons. The seasonal baseline fired exactly for the three bad hours.</li>
+  <li><strong>Limits of anomaly detection:</strong> it needs history, is harder to explain, and holidays and launches confuse it.</li>
+  <li><strong>Runbooks:</strong> for each alert, what it means, how to check impact, first steps, mitigation and escalation. Linked from the alert.</li>
+  <li><strong>Dashboards:</strong> an overview of SLIs against SLOs with deploy markers, one per user journey, and a drill-down by release, browser and route.</li>
+</ul>
+<p><strong>Principle.</strong> A good alert tells the on-call person what is wrong, how bad it is and what to try first.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why mark deploys on charts? ("What changed?" is the first question in an incident.)</li>
+  <li>How do you keep runbooks current? (Update them after each incident, and review the ones that were not used.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 5.7 -->
+<h2 id="s5-fixing">Fixing: incident response</h2>
+<p class="overview">When an alert fires, the goal changes from knowing to acting. This topic covers triage and prioritisation, reproducing a problem you cannot see, mitigating before you fix (rollback, kill switch, staged rollout), the hotfix flow and how to verify it, blameless post-mortems, and how to make the same incident less likely next time.</p>
+
+<h3 id="s5-triage">Triage and prioritisation</h3>
+<p>
+  <strong>Triage</strong> is the first few minutes: decide how serious this is, who must be involved, and what to do first. Four questions give most of the answer: <em>how many users are affected, how badly, is money or data at risk, and is it getting worse?</em> <a class="figref" href="#f5-triage"></a> turns them into a priority. The common error is to start debugging before you know the scale: a bug in a rarely used settings page and a bug in checkout need different responses, even if the stack trace looks alike.
+</p>
+<figure class="diagram" id="f5-triage">
+  <table class="stack">
+    <thead><tr><th>Question</th><th>Where to look</th><th>Raises the priority when</th></tr></thead>
+    <tbody>
+      <tr><td>How many users, and which ones?</td><td>Affected sessions and users by release, browser, region and plan</td><td>A large share, or high-value customers</td></tr>
+      <tr><td>How badly?</td><td>Is the page blank, is a feature blocked, or is it a cosmetic fault?</td><td>A blocked key flow such as login or checkout</td></tr>
+      <tr><td>Money, data or safety at risk?</td><td>Business metrics, whether private data could be exposed</td><td>Revenue loss, a data leak, a legal obligation</td></tr>
+      <tr><td>Trend?</td><td>Rate over the last hour</td><td>Rising, or tied to a rollout still in progress</td></tr>
+      <tr><td>Is there a workaround?</td><td>A different browser, a retry, a different path</td><td>None, or one that users cannot find</td></tr>
+      <tr><td>Did something just change?</td><td>Deploys, flags, config, third-party updates, CDN</td><td>Yes: this is also the fastest lead</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Triage questions, where to find the answer and what raises the priority</figcaption>
+</figure>
+<p>
+  Assign roles early for anything serious: an <strong>incident commander</strong> who decides and coordinates (not the person debugging), a <strong>lead</strong> who investigates, and a <strong>communicator</strong> who updates stakeholders and support. Keep one written timeline of what was seen and done, because memory fails in the next hour. For small incidents one person holds all roles, and the structure still helps.
+</p>
+
+<h3 id="s5-reproduce">Reproducing issues with logs, replay and breadcrumbs</h3>
+<p>
+  A bug you can reproduce is half fixed. In production you start with evidence and work toward a local repro (<a class="figref" href="#f5-repro"></a>). The <strong>issue</strong> gives the error, the readable stack (through the source map), the release and the browser. The <strong>breadcrumbs</strong> give the last actions. The <strong>context</strong> gives flag state, route, locale and device class. A <strong>session replay</strong>, if you have one, shows the screen. A <strong>trace id</strong> leads to the backend logs for the failing request. Together they let you state a hypothesis: "on Safari 16, with the new checkout flag on, after removing the last item, <code>cart.total</code> reads <code>price</code> of undefined".
+</p>
+<figure class="diagram" id="f5-repro">
+  <pre class="mermaid">
+flowchart TB
+  A["Issue in the tracker"] -->|"read"| B["Stack, release, browser, flags"]
+  B -->|"add"| C["Breadcrumbs, replay, trace id"]
+  C -->|"form"| D["Hypothesis: the exact conditions"]
+  D -->|"recreate the conditions"| E["Reproduce locally"]
+  E -->|"turn into"| F["A failing test"]
+  F -->|"then"| G["Fix and make the test pass"]
+  </pre>
+  <figcaption>From a production issue to a failing test: gather evidence, form a hypothesis, recreate the conditions</figcaption>
+</figure>
+<p>
+  To recreate the conditions, match what the evidence shows: the <strong>same browser and version</strong> (a cloud device service or a local install), the <strong>same data</strong> (a fixture that mimics the failing payload, with personal data removed), the <strong>same flags</strong>, a <strong>throttled network and CPU</strong> if the user was on a slow device, and the <strong>same release build</strong> with its source map. If you still cannot reproduce it, change approach: add targeted logging to the suspect path and ship it behind a flag to a small share of users, or ask support for a replay or a HAR file. Then write the <strong>failing test first</strong>, so that the fix is proven and the bug cannot return unseen.
+</p>
+
+<h3 id="s5-mitigate">Mitigation first, then the permanent fix</h3>
+<p>
+  The most important rule of incident response is to <strong>stop the damage before you understand the cause</strong>. A user cares that checkout works again, not why it broke. If the incident started with a recent change, undoing the change is almost always faster and safer than writing a new one. <a class="figref" href="#f5-mitigations"></a> lists the options in the order of speed. The best ones are prepared <em>in advance</em>: a flag that already exists, a rollout that is already staged.
+</p>
+<figure class="diagram" id="f5-mitigations">
+  <table class="stack">
+    <thead><tr><th>Mitigation</th><th>Time to take effect</th><th>Needs</th><th>Risk</th></tr></thead>
+    <tbody>
+      <tr><td>Feature flag kill switch</td><td>About a minute (the time clients take to poll the config)</td><td>The feature was behind a flag, with remote config</td><td>Low. The flag state itself must be tested</td></tr>
+      <tr><td>Pause or halt a staged rollout</td><td>Immediate for users not yet reached</td><td>A rollout system with a halt</td><td>Users already on the bad version stay affected</td></tr>
+      <tr><td>Roll back to the last good release</td><td>Minutes (redeploy and CDN refresh), longer for cached clients</td><td>Versioned, repeatable deploys. Database changes that are backward compatible</td><td>Medium: old code with new data, caches holding the bad version</td></tr>
+      <tr><td>Config change or remote switch</td><td>Minutes</td><td>A config service</td><td>Low to medium</td></tr>
+      <tr><td>Disable a third-party script</td><td>Minutes, from the tag manager</td><td>The tag is managed remotely</td><td>Low. Business owners must agree</td></tr>
+      <tr><td>Purge or fix the CDN or cache</td><td>Minutes</td><td>Access to the CDN</td><td>Low. Browsers still hold their copies</td></tr>
+      <tr><td>Forward fix (hotfix)</td><td>Tens of minutes to hours</td><td>A known cause, a tested change</td><td>Highest: a rushed change can add another bug</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Mitigations from fastest to slowest, with their requirements and risks</figcaption>
+</figure>
+<p>
+  <strong>Staged rollout</strong> is the preventive form of mitigation: release to 1%, then 5%, 25%, 50% and 100%, with an automatic <strong>health gate</strong> between the stages. The gate compares the new release with the old on crash-free sessions and key business metrics, and halts when the new one is worse by a set margin with enough sessions to be sure (<a class="figref" href="#f5-staged"></a>). The script simulates a bad release that crashes 6% of sessions, against 0.4% for the old one. At 1% (200 sessions) the gate waited for 500 sessions. At 5% (1,000 sessions) it saw 94.2% crash-free against 99.5% and <strong>halted and rolled back</strong>. In that hour 69 sessions crashed, against about 1,200 if the release had gone to everyone at once.
+</p>
+<figure class="diagram" id="f5-staged">
+  <pre class="mermaid">
+flowchart LR
+  R["Release v2"] -->|"1 percent"| G1{"Health gate"}
+  G1 -->|"healthy"| S2["5 percent"]
+  S2 -->|"check again"| G2{"Health gate"}
+  G2 -->|"healthy"| S3["25 percent, then 100 percent"]
+  G1 -->|"worse than v1"| H["Halt and roll back"]
+  G2 -->|"worse than v1"| H
+  </pre>
+  <figcaption>A staged rollout with health gates between the stages</figcaption>
+</figure>
+<p>
+  The second part of the script compares the ways to stop a 6% crash rate that began at the release and was detected 10 minutes later, with 20,000 sessions an hour. A kill switch took effect about a minute after detection and cost about 220 crashed sessions in total. A rollback took about 12 minutes and cost about 440. A forward fix (write, review, test and deploy) took about 55 minutes and cost about 1,300. That is the case for preparing flags and rollouts before the incident, and for rollback as the default response.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/release-health.js"></code></pre>
+<p>
+  For this to work, three things must be true before the release. <strong>Every release is rollback-able</strong>: old builds are kept, deploys are repeatable, and database or API changes are backward compatible for at least one version (an "expand and contract" sequence). <strong>Risky features have flags</strong>, with a default that is safe if the config cannot be fetched. And <strong>the app can learn that it is outdated</strong>: a version check that offers a reload (see <a class="secref" href="#s4-sw-pitfalls"></a> for stale service workers), so that a rollback or a fix reaches users who have the old code open.
+</p>
+
+<h3 id="s5-hotfix">The hotfix flow and verifying the fix</h3>
+<p>
+  When the cause is known and a rollback is not enough (the bug is in the old release too, or a backend change cannot be undone), you need a <strong>hotfix</strong>: a minimal, fast, controlled change. <a class="figref" href="#f5-hotfix"></a> shows the flow. The discipline is to <strong>keep it small</strong>: fix this bug only, no refactoring and no unrelated improvements, because a large rushed change is how one incident becomes two.
+</p>
+<figure class="diagram" id="f5-hotfix">
+  <pre class="mermaid">
+flowchart TB
+  A["Cause known, mitigated or not"] -->|"branch from the release tag"| B["Minimal fix plus a failing test"]
+  B -->|"review by a second person"| C["Build and run the checks"]
+  C -->|"deploy"| D["Canary: 1 to 5 percent"]
+  D -->|"errors fall, metrics recover"| E["Roll out to all"]
+  D -->|"not improving"| F["Roll back the fix and re-diagnose"]
+  E -->|"keep watching"| G["Verify, then merge to main"]
+  </pre>
+  <figcaption>A hotfix flow: branch from the release, fix minimally, review, canary, roll out and verify</figcaption>
+</figure>
+<p>
+  <strong>Verify the fix with data, not with a feeling.</strong> A passing test proves the logic, not the outcome in production. Check the same signals that raised the alert: the error issue stops getting new events from the fixed release, the error rate and crash-free sessions return to baseline, the business metric recovers, and no <em>new</em> issue appears in the same release (a sign that the fix broke something else). Watch for a full cycle of the usual traffic, since some bugs only show at peak load or in one region, and mark the issue as resolved <em>in that release</em>, so the tracker flags a regression if it comes back.
+</p>
+<p>
+  Communicate throughout: an initial notice (what users see, that you are working on it), updates at a regular interval even when there is nothing new, and a closing note. Silence during an incident causes more support tickets and more panic than bad news does.
+</p>
+
+<h3 id="s5-postmortem">Post-mortems and blameless root cause analysis</h3>
+<p>
+  After a serious incident, write a <strong>post-mortem</strong>: a document that records what happened, why, and what will change. The goal is learning, so the culture must be <strong>blameless</strong>: it assumes that people acted reasonably with the information they had, and asks what in the system allowed a reasonable person to make a harmful change, such as a missing test, a confusing process or a missing alert. Blame teaches people to hide mistakes, and hidden mistakes cannot be fixed. <a class="figref" href="#f5-postmortem"></a> gives a template.
+</p>
+<figure class="diagram" id="f5-postmortem">
+  <table class="stack">
+    <thead><tr><th>Section</th><th>Content</th></tr></thead>
+    <tbody>
+      <tr><td>Summary</td><td>Two or three sentences: what broke, for how long, how many users, what it cost</td></tr>
+      <tr><td>Impact</td><td>Users and sessions affected, revenue, support tickets, error budget spent</td></tr>
+      <tr><td>Timeline</td><td>With times: change deployed, first error, alert, acknowledgement, mitigation, resolution. Include the detection gap</td></tr>
+      <tr><td>Root cause and contributing factors</td><td>The chain of reasons (use "five whys"), including process and tooling, not people</td></tr>
+      <tr><td>What went well, and what went poorly</td><td>Fast rollback, a missing runbook, an alert that fired late</td></tr>
+      <tr><td>Where we got lucky</td><td>Things that could have made it worse and did not</td></tr>
+      <tr><td>Action items</td><td>Specific, with an owner and a date, split into prevent, detect and mitigate</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A blameless post-mortem template</figcaption>
+  <p class="credit">Concept: the post-mortem structure and blameless culture described in Google's Site Reliability Engineering book ("Postmortem Culture: Learning from Failure"). Redrawn from scratch as a new table, nothing copied.</p>
+</figure>
+<p>
+  Root cause analysis rarely ends at one cause. A typical story: a change removed a null check (<em>trigger</em>), the test suite had no case for an empty cart (<em>gap</em>), the staged rollout was skipped because the release was marked low risk (<em>process</em>), and the alert fired only after 40 minutes because the error rate was averaged over an hour (<em>detection</em>). Each of those is an action item. "The developer should have been more careful" is not one, because it cannot be implemented.
+</p>
+
+<h3 id="s5-prevent">Preventing recurrence</h3>
+<p>
+  The test of a good post-mortem is that the same incident becomes <strong>impossible, detectable or mild</strong> next time. <a class="figref" href="#f5-prevent"></a> maps the gaps an incident reveals to the actions that close them. Actions should be small and finished: three completed actions beat twenty that sit in a backlog. Track them to completion, and review them in the next post-mortem meeting.
+</p>
+<figure class="diagram" id="f5-prevent">
+  <table class="stack">
+    <thead><tr><th>Gap found</th><th>Action</th><th>Kind</th></tr></thead>
+    <tbody>
+      <tr><td>No test for the failing case</td><td>Add the failing test from the repro. Add a test for the class of case (empty, huge, unusual characters)</td><td>Prevent</td></tr>
+      <tr><td>Bug only on one browser or device</td><td>Add it to the CI browser matrix or a device farm</td><td>Prevent</td></tr>
+      <tr><td>Risky change went to everyone at once</td><td>Require a flag and a staged rollout for that area</td><td>Mitigate</td></tr>
+      <tr><td>Alert fired late or not at all</td><td>Add a burn-rate or business-metric alert. Shorten the window</td><td>Detect</td></tr>
+      <tr><td>Telemetry could not explain it</td><td>Add the missing context field or log line</td><td>Detect</td></tr>
+      <tr><td>Rollback was slow or risky</td><td>Make deploys repeatable. Rehearse a rollback. Backward compatible API changes</td><td>Mitigate</td></tr>
+      <tr><td>Nobody knew what to do</td><td>Write or update the runbook. Run a game day</td><td>Mitigate</td></tr>
+      <tr><td>Third-party script caused it</td><td>Load it async with a timeout, add a kill switch in the tag manager, monitor its errors separately</td><td>Prevent and mitigate</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Gaps revealed by an incident and the action that closes each</figcaption>
+</figure>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Users report a blank page after a release. How do you find and fix it?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Scope it, find the change, mitigate first, then diagnose and fix. I do not start by reading code.</p>
+<ol>
+  <li><strong>Scope:</strong> check the error rate by release, browser, route and region. Is it everyone or a segment? Check the business metric to see the impact.</li>
+  <li><strong>Find the change:</strong> the release is the first suspect. Compare errors before and after, and check flags, config and third-party changes.</li>
+  <li><strong>Mitigate:</strong> if it began with the release, roll back or turn off the flag. Stop the damage first. If a staged rollout exists, halt it.</li>
+  <li><strong>Diagnose:</strong> read the top new issue with its source-mapped stack, breadcrumbs and replay. Typical causes: a runtime error during startup, a failed chunk load from a cached old HTML pointing at deleted files, a missing polyfill on one browser, a CSP or CORS change, a bad config.</li>
+  <li><strong>Reproduce</strong> with the same browser, data and flags, and write a failing test.</li>
+  <li><strong>Fix and verify:</strong> a minimal hotfix through a canary, then confirm that errors stop and the business metric recovers.</li>
+  <li><strong>Learn:</strong> a post-mortem and an action for the detection gap.</li>
+</ol>
+<p><strong>Also.</strong> A blank page sends little telemetry, so I use a synthetic check and a drop in sessions with events as the signal.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if rollback is not possible? (A flag, a forward hotfix through a canary, or a config change. This is why backward-compatible changes matter.)</li>
+  <li>What if it is only some users? (Segment by browser, device, region and flag. Suspect a missing polyfill, a cached old version or a third-party script.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Why mitigate before fixing, and what are your mitigation options?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Users are harmed for every minute the problem lasts, and a mitigation is usually much faster and safer than a new code change. Understanding can wait, so I stop the damage first.</p>
+<ul>
+  <li><strong>Kill switch (feature flag):</strong> about a minute. It needs the feature to be behind a flag with remote config and a safe default.</li>
+  <li><strong>Halt a staged rollout:</strong> stops new users from getting the bad version.</li>
+  <li><strong>Rollback:</strong> minutes, if deploys are repeatable and API and data changes are backward compatible.</li>
+  <li><strong>Config change or disabling a third-party tag:</strong> minutes.</li>
+  <li><strong>CDN purge or cache fix:</strong> for a bad asset that is still served.</li>
+  <li><strong>Hotfix:</strong> the slowest and riskiest.</li>
+</ul>
+<p><strong>Evidence.</strong> In my simulation, a bad release crashing 6% of 20,000 sessions an hour cost about 220 crashed sessions with a kill switch, 440 with a rollback and 1,300 with a forward fix. A staged rollout halted at 5% after 69 crashed sessions, against about 1,200 for a full release.</p>
+<p><strong>Preparation.</strong> Flags on risky changes, health-gated rollouts, rehearsed rollbacks, and a version check so that old clients reload.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What can make a rollback unsafe? (A database migration or API change that old code cannot read. Use expand-and-contract.)</li>
+  <li>How do clients get the rollback? (The HTML changes, hashed assets differ, and a version check prompts a reload.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. Describe a hotfix flow and how you verify that it worked.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Branch from the released version, make the smallest fix with a failing test, get a review, deploy through a canary, roll out, and verify with the same signals that raised the alert.</p>
+<ol>
+  <li><strong>Branch</strong> from the release tag, not from <code>main</code>, so that unrelated changes do not ship.</li>
+  <li><strong>Minimal change</strong> with a test that fails before the fix. No refactoring.</li>
+  <li><strong>Review</strong> by a second person, even under pressure, and run the checks.</li>
+  <li><strong>Canary:</strong> release to 1 to 5% and compare health with the old version.</li>
+  <li><strong>Roll out</strong> to all, then merge the fix back to <code>main</code>.</li>
+</ol>
+<p><strong>Verification.</strong> The issue gets no new events from the fixed release. Error rate and crash-free sessions return to baseline. The business metric recovers. No new issue appears in the same release. I watch a full traffic cycle, since some bugs show only at peak or in one region. I mark the issue resolved in that release so a regression is flagged.</p>
+<p><strong>Communication.</strong> A first notice, regular updates, and a closing note.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why not just push to production? (A rushed change can cause a second incident. A canary and a second reviewer are cheap insurance.)</li>
+  <li>How do you know the fix did not hide the problem? (Check the underlying signal, such as the business metric, and not only the error count.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. What is a blameless post-mortem, and how do you prevent recurrence?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A document and a meeting that explain what happened, why and what will change, assuming that people acted reasonably with what they knew. It asks which system gaps allowed the failure, not who to blame.</p>
+<ul>
+  <li><strong>Contents:</strong> summary, impact, a timeline with the detection gap, root cause and contributing factors, what went well and badly, where we were lucky, and action items with owners and dates.</li>
+  <li><strong>Why blameless:</strong> blame makes people hide mistakes, and hidden mistakes cannot be fixed.</li>
+  <li><strong>Root cause:</strong> usually several: the trigger, a testing gap, a process gap (the rollout was skipped) and a detection gap (a slow alert). "Be more careful" is not an action item.</li>
+  <li><strong>Prevent recurrence:</strong> a regression test, a CI check or browser matrix entry, a flag and staged rollout for risky areas, a better alert, missing context in the telemetry, a rehearsed rollback, and an updated runbook.</li>
+  <li><strong>Follow through:</strong> track actions to completion, and review them in the next post-mortem.</li>
+</ul>
+<p><strong>Measure.</strong> Time to detect and recover, repeat incidents of the same kind, and the share of actions closed.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What are the "five whys"? (Asking why repeatedly, from the symptom to the process gap behind it.)</li>
+  <li>What is a game day? (A planned drill where you break something on purpose and practise the response.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 5.8 -->
+<h2 id="s5-interview">Logging and monitoring in the system design interview</h2>
+<p class="overview">In the interview, observability is a section you add to any frontend design: one short paragraph, or a detailed design if asked. This topic gives the pattern for adding it, a worked example that designs a client-side logging and monitoring system from the event schema to the alerts, and a one-page checklist.</p>
+
+<h3 id="s5-add-section">Adding an observability section to any design answer</h3>
+<p>
+  Most design prompts end with "and how would you know it works in production?" Even when they do not, adding it shows maturity. Keep the order of the loop: <strong>what do we measure, how do we collect it, what do we alert on, and how do we respond.</strong> <a class="figref" href="#f5-add-section"></a> gives a one-minute version and a five-minute version, so that you can fit the time you have.
+</p>
+<figure class="diagram" id="f5-add-section">
+  <table class="stack">
+    <thead><tr><th>Part</th><th>One-minute version</th><th>Five-minute version adds</th></tr></thead>
+    <tbody>
+      <tr><td>Goals</td><td>"I would define SLIs: error-free sessions, API success, p75 LCP and INP, and checkout completion"</td><td>SLO targets and the error budget policy</td></tr>
+      <tr><td>Collect</td><td>"Global error handlers and boundaries, Web Vitals, key business events, all tagged with release, route and a trace id"</td><td>Schema, sampling by session, redaction, batching with <code>sendBeacon</code>, consent</td></tr>
+      <tr><td>Store and see</td><td>"An error tracker with source maps, plus RUM dashboards by release"</td><td>The ingestion pipeline, retention, cost controls, build or buy</td></tr>
+      <tr><td>Alert</td><td>"Page on SLO burn and checkout failures, with runbooks"</td><td>Severity routing, damping, synthetic checks</td></tr>
+      <tr><td>Respond</td><td>"Staged rollout with a halt, a kill switch, then a post-mortem"</td><td>Incident roles, hotfix flow, verification, actions</td></tr>
+    </tbody>
+  </table>
+  <figcaption>An observability section for a design answer, at two lengths</figcaption>
+</figure>
+<p>
+  Tie the section to the system you designed. For a feed: error rate by release, feed load time, and "posts viewed per session" as the business metric. For a chat app: message send failure rate, delivery latency, socket reconnect rate and unread-count correctness. For a checkout: payment failure rate by method and browser, and completed orders per minute. Generic answers sound like a list, and specific ones sound like experience.
+</p>
+
+<h3 id="s5-worked">Worked example: a client-side logging and monitoring system</h3>
+<p>
+  <strong>Prompt.</strong> "Design a client-side logging and monitoring system for a web app with 5 million monthly users." <a class="figref" href="#f5-arch"></a> shows the architecture, and the sections below walk through it. Requirements to state first: catch errors with readable stacks, measure performance for real users, support alerting and dashboards by release, keep personal data out, lose little data on page exit, and stay within a cost budget.
+</p>
+<figure class="diagram" id="f5-arch">
+  <pre class="mermaid">
+flowchart LR
+  A["Browser SDK"] -->|"batched JSON, sendBeacon"| G["Edge collector on our domain"]
+  G -->|"validate, limit, dedupe"| Q["Message queue"]
+  Q -->|"consume"| P["Processor: enrich, group, sample"]
+  P -->|"errors"| E["Issue store"]
+  P -->|"metrics"| M["Metrics database"]
+  P -->|"traces and logs"| L["Log and trace store"]
+  M -->|"query"| D["Dashboards and alerts"]
+  E -->|"new issue"| D
+  </pre>
+  <figcaption>Architecture of a client-side logging and monitoring system, from the browser SDK to dashboards and alerts</figcaption>
+</figure>
+<p>
+  <strong>Event schema.</strong> One versioned envelope for all kinds (the one shown in <a class="secref" href="#s5-rum-analytics"></a>): an id for de-duplication, a type (<code>error</code>, <code>metric</code>, <code>event</code>, <code>log</code>), a name from a reviewed list, client time, level, a context object (release, session, route, browser, device class, connection, flags, trace id), a small data object, and the sample rate. Keep events under a few kilobytes, with an allowlist of fields. <a class="figref" href="#f5-event-types"></a> lists what the SDK sends.
+</p>
+<figure class="diagram" id="f5-event-types">
+  <table class="stack">
+    <thead><tr><th>Event type</th><th>Sent when</th><th>Sampling</th><th>Used for</th></tr></thead>
+    <tbody>
+      <tr><td><code>error</code></td><td>Uncaught error, rejection, boundary catch, failed API call (5xx or network)</td><td>All, rate limited per fingerprint</td><td>Issues, error rate, crash-free sessions</td></tr>
+      <tr><td><code>metric.vital</code></td><td>LCP, INP and CLS reported when the page is hidden</td><td>Per session, for example 25%</td><td>Performance dashboards and alerts (Chapter 3)</td></tr>
+      <tr><td><code>event.business</code></td><td>Checkout started, payment succeeded, search returned nothing</td><td>All, for key flows</td><td>Funnels, business alerts</td></tr>
+      <tr><td><code>log.warn</code> and <code>log.info</code></td><td>Handled anomalies, milestones</td><td>Warn all, info at 5% per session</td><td>Diagnosis, breadcrumbs</td></tr>
+      <tr><td><code>trace</code></td><td>User actions with fetch calls</td><td>5% of sessions plus all failures</td><td>End-to-end timing</td></tr>
+      <tr><td><code>replay</code></td><td>Only for sessions that hit an error, with consent</td><td>Error sessions only</td><td>Reproducing bugs</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The event types the SDK sends, with sampling and purpose</figcaption>
+</figure>
+<p>
+  <strong>SDK.</strong> A small wrapper around the vendor or custom code, so call sites say <code>logger.error(...)</code>. It installs the global handlers first, adds context and flags, redacts, samples by session with all errors kept, queues up to 500 events with the oldest dropped, flushes batches of 20 or every 2 seconds, and uses <code>sendBeacon</code> on hidden or <code>pagehide</code>. A consent gate guards analytics and replay. Failures inside the SDK are swallowed, so telemetry can never break the app.
+</p>
+<p>
+  <strong>Ingestion.</strong> A collector on <strong>our own domain</strong> at the edge, so that ad blockers are less likely to drop it. It must treat all input as hostile: validate the schema and sizes, limit the body, authenticate with a public key that only allows writing, rate limit per client, drop duplicate event ids, add server time and country, and put the batch on a queue before returning <code>204</code>, so that heavy work is off the request path. The script is a compact version of exactly that. It was sent 13 requests: one with a duplicate event, one with an invalid level and wrong types, one with unparseable JSON, one over the size limit, and a flood of 8 from one client. It returned 204 for the good batches, 400 for the unparseable JSON, 413 for the oversized body and 429 for the flood after the first five. The counters showed 9 events accepted, 1 duplicate, 2 invalid, 1 too large and 3 rate limited, and the aggregator produced the first dashboard rows.
+</p>
+<pre><code class="language-javascript" data-src="05-logging-monitoring/ingest-server.js"></code></pre>
+<p>
+  <strong>Processing and storage.</strong> A queue consumer fingerprints errors and groups them into issues (using source maps by release), writes counts per minute to a metrics database (release, route, browser family and device class as labels, never user ids), and writes sampled logs and traces to a log store with short retention. The split matters for cost: metrics are cheap and long-lived, details are costly and short-lived.
+</p>
+<p>
+  <strong>Dashboards and alerts.</strong> <a class="figref" href="#f5-worked-alerts"></a> lists what I would build. Every dashboard has deploy markers, and every alert has an owner and a runbook.
+</p>
+<figure class="diagram" id="f5-worked-alerts">
+  <table class="stack">
+    <thead><tr><th>View or alert</th><th>Definition</th><th>Action</th></tr></thead>
+    <tbody>
+      <tr><td>Release health dashboard</td><td>Crash-free sessions and error rate by release, with the previous release as a baseline</td><td>Gate for staged rollout</td></tr>
+      <tr><td>User journey dashboards</td><td>Checkout, login and search: success rate, latency, business events</td><td>Daily review, incident drill-down</td></tr>
+      <tr><td>Performance dashboard</td><td>p75 LCP, INP, CLS by device and route</td><td>Budget and regression review</td></tr>
+      <tr><td>Page: SLO burn</td><td>Error-free sessions SLO 99.5%: burn rate 14.4 over 1 h and 5 min</td><td>On-call, runbook "error rate high"</td></tr>
+      <tr><td>Page: checkout</td><td>Completed orders per minute below the seasonal baseline for 10 minutes</td><td>On-call, runbook "checkout drop"</td></tr>
+      <tr><td>Message: new issue</td><td>An issue first seen in the latest release with more than 50 sessions</td><td>Team channel, triage next morning</td></tr>
+      <tr><td>Message: vitals regression</td><td>p75 LCP over 2.5 s for a route for 2 hours</td><td>Ticket, performance owner</td></tr>
+      <tr><td>Page: telemetry health</td><td>Events received 50% below the same hour last week</td><td>Pipeline on-call (a silent logger is an outage)</td></tr>
+      <tr><td>Synthetic check</td><td>A browser loads the page and logs in every 5 minutes from 3 regions</td><td>Page on two consecutive failures</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Dashboards and alerts for the worked example</figcaption>
+</figure>
+<p>
+  <strong>Trade-offs to name.</strong> Per-session sampling keeps whole sessions but may drop a rare error, so errors are exempt. A first-party collector avoids blockers but is more to operate. Replay is powerful and sensitive, so it is limited to error sessions with masking and consent. Buying an error tracker saves months, while a custom collector in front of it gives control of the data path. And the monitoring system itself needs monitoring: a dashboard cannot alert about its own outage, so a separate synthetic check watches the pipeline.
+</p>
+
+<h3 id="s5-checklist">One-page observability checklist</h3>
+<p>
+  Run the list in <a class="figref" href="#f5-checklist"></a> over any design, or over a real application. Each line is one decision you should be able to state.
+</p>
+<figure class="diagram" id="f5-checklist">
+  <table class="stack">
+    <thead><tr><th>Area</th><th>Check</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Goals</strong></td><td>SLIs and SLOs for error-free sessions, API success, p75 vitals and the key business flow. Error budget policy agreed</td></tr>
+      <tr><td><strong>Capture</strong></td><td>Handlers installed first: <code>onerror</code>, <code>unhandledrejection</code>, resource errors. Error boundaries or <code>ErrorHandler</code>. API failures classified, 4xx not reported</td></tr>
+      <tr><td><strong>Context</strong></td><td>Release, environment, session, opaque user id, route pattern, browser, device, flags, trace id on every event. Breadcrumbs attached to errors</td></tr>
+      <tr><td><strong>Readable errors</strong></td><td>Source maps uploaded by release and not served publicly. Grouping by fingerprint. Noise ignored</td></tr>
+      <tr><td><strong>Transport</strong></td><td>Batched, flushed on <code>visibilitychange</code> and <code>pagehide</code> with <code>sendBeacon</code>. Retry with backoff, bounded queue, event ids</td></tr>
+      <tr><td><strong>Volume and cost</strong></td><td>No debug in production. Per-session sampling with errors kept. Rate limit per fingerprint. Retention tiers</td></tr>
+      <tr><td><strong>Privacy</strong></td><td>Allowlist and redaction in the client. No tokens, bodies or personal data. Consent gate. Masked replay. Retention and deletion</td></tr>
+      <tr><td><strong>Ingestion</strong></td><td>First-party collector, schema validation, size limits, rate limits, deduplication, queue before processing</td></tr>
+      <tr><td><strong>Alerts</strong></td><td>Symptoms and SLO burn. Business and synthetic checks. Severity routing, damping, an owner and a runbook for each</td></tr>
+      <tr><td><strong>Release safety</strong></td><td>Staged rollout with health gates. Flags with safe defaults. Rehearsed rollback. Version check for open clients</td></tr>
+      <tr><td><strong>Learning</strong></td><td>Blameless post-mortem with actions in prevent, detect and mitigate. Review of alerts monthly. Telemetry monitored too</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A one-page observability checklist for frontend applications</figcaption>
+</figure>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. How do you add observability to a frontend system design answer?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I add a short section in the order of the loop: what I measure, how I collect it, what I alert on and how I respond, tied to the system I designed.</p>
+<ul>
+  <li><strong>Measure:</strong> SLIs such as error-free sessions, API success, p75 LCP and INP, and the key business flow, such as checkout completion or messages delivered.</li>
+  <li><strong>Collect:</strong> global error handlers and boundaries, Web Vitals, business events, each with release, route, browser, flags and a trace id. Batched, sampled by session with errors kept, redacted, delivered with <code>sendBeacon</code>.</li>
+  <li><strong>See:</strong> an error tracker with source maps, dashboards by release, and drill-down to traces.</li>
+  <li><strong>Alert:</strong> burn-rate pages on the SLO, a business-metric alert, and a synthetic check, each with a runbook.</li>
+  <li><strong>Respond:</strong> staged rollout with a halt, a flag kill switch, rollback, a hotfix flow and a blameless post-mortem.</li>
+</ul>
+<p><strong>Specifics.</strong> For a feed I add posts viewed per session, and for a chat app message send failures and reconnect rate. If time is short I give it in one minute and offer detail.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is the first thing you would instrument? (Errors with release and route, then the key business event.)</li>
+  <li>How do you monitor the monitoring? (Alerts on events received and failed batches, and an external synthetic check.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Design a client-side logging and monitoring system for a large web app.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> An SDK in the browser sends batched, redacted, sampled events to a first-party collector, which validates and queues them. A processor groups errors and writes metrics and logs. Dashboards and alerts read the stores.</p>
+<ul>
+  <li><strong>Schema:</strong> one versioned envelope with an id, type, name, time, level, context (release, session, route, browser, flags, trace id) and small data.</li>
+  <li><strong>SDK:</strong> handlers installed first, session-based sampling with all errors kept, a bounded queue, batches of 20 or 2 seconds, <code>sendBeacon</code> on exit, a consent gate, and a rate limit.</li>
+  <li><strong>Collector:</strong> own domain, key that only allows writes, schema and size checks, per-client rate limits, deduplication by event id, then a queue and a <code>204</code>. My demo returned 204, 400, 413 and 429 for the right cases.</li>
+  <li><strong>Processing:</strong> fingerprint and group errors with source maps by release, write metrics with low-cardinality labels, and store sampled logs and traces with short retention.</li>
+  <li><strong>Dashboards and alerts:</strong> release health, journeys, vitals. Burn-rate and business alerts, a synthetic check and a telemetry-health alert.</li>
+</ul>
+<p><strong>Trade-offs.</strong> Buy or build, sampling against completeness, replay against privacy, and the extra work of a first-party endpoint.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you handle a spike of 100 times normal traffic? (Rate limits, a queue to absorb it, and sampling controls that can be changed remotely.)</li>
+  <li>What if the collector is down? (The client queue is bounded and retries with backoff. Telemetry must never block the app.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How would you roll out a risky change safely and know quickly if it is bad?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Put it behind a flag, release in stages to a small share of users with automatic health gates, compare it with the old version, and keep a rehearsed way to switch it off.</p>
+<ul>
+  <li><strong>Flag with a safe default:</strong> if the config cannot be fetched, the old behaviour stays.</li>
+  <li><strong>Stages:</strong> 1%, 5%, 25%, 100%. Each stage waits for enough sessions to be meaningful.</li>
+  <li><strong>Health gate:</strong> compare crash-free sessions, API failure rate, vitals and the business metric for the new and old versions. Halt automatically if the new one is worse by a set margin. In my simulation the gate halted at 5% after 69 crashed sessions, against about 1,200 for a full release.</li>
+  <li><strong>Release tagging:</strong> every event carries the release and flag state so the comparison is possible.</li>
+  <li><strong>Escape routes:</strong> a kill switch in about a minute, or a rollback in about 12 minutes.</li>
+  <li><strong>After:</strong> watch a full traffic cycle, then remove the flag.</li>
+</ul>
+<p><strong>Trade-offs.</strong> Staged rollouts are slower, and two versions run at once, so the backend must support both.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you pick the sample size for a gate? (Enough sessions to see a difference of the size you care about, often hundreds, which is why stage one waits.)</li>
+  <li>What about changes you cannot flag? (A canary on a small share, with a fast rollback.)</li>
+</ul>
+</div>
+</div>
+
+<h2 class="part newpage">Common mistakes</h2>
+<ul>
+  <li><strong>Having no telemetry until the first incident.</strong> You cannot add the missing data afterwards. Collect errors with a release and a route from the first release.</li>
+  <li><strong>Letting a bug in the logger break the app.</strong> The reporter must swallow its own errors, rate limit itself and never log inside a loop.</li>
+  <li><strong>Installing error handlers after the bundle.</strong> Errors during start-up are the ones you most need. Put a small handler inline, first.</li>
+  <li><strong>Serving scripts from another origin without <code>crossorigin</code> and a CORS header.</strong> Every error becomes "Script error." with no stack.</li>
+  <li><strong>Shipping source maps to the public site.</strong> They contain your full source. Upload them to the tracker, tagged with the release.</li>
+  <li><strong>Reporting every 404 and every retry.</strong> Client errors are normal flow. Report one event per failed operation, with a request id.</li>
+  <li><strong>Logging personal data.</strong> Emails in error messages, tokens in URLs, request bodies and typed values. Use an allowlist and redact in the client.</li>
+  <li><strong>Sampling events at random.</strong> It breaks sessions into fragments. Sample by session and always keep errors.</li>
+  <li><strong>One request per event.</strong> It wastes battery and bandwidth. Batch, and flush on <code>visibilitychange</code> and <code>pagehide</code>.</li>
+  <li><strong>Using <code>unload</code> to send data.</strong> It is unreliable and disables the back-forward cache.</li>
+  <li><strong>Unbounded queues and retries.</strong> A long outage fills memory. Bound the queue and back off.</li>
+  <li><strong>Grouping errors by raw message or stack line numbers.</strong> One bug becomes dozens of issues. Fingerprint with a normalised message and the top frames.</li>
+  <li><strong>Alerting on causes and raw counts.</strong> CPU or a single error pages someone for nothing. Alert on user-facing symptoms and SLO burn.</li>
+  <li><strong>No owner and no runbook for an alert.</strong> It will be ignored or will cost time at 3 a.m.</li>
+  <li><strong>Alert thresholds that flap.</strong> Require several consecutive breaches, group, and add a cooldown.</li>
+  <li><strong>Debugging before mitigating.</strong> Roll back, flip the flag or halt the rollout first. Understand later.</li>
+  <li><strong>Releasing to everyone at once.</strong> A bad build reaches all users before anyone looks. Use stages with health gates.</li>
+  <li><strong>Blaming a person in the post-mortem.</strong> People then hide mistakes. Ask what let it happen, and fix the system.</li>
+  <li><strong>Post-mortem actions that never close.</strong> Keep them few, owned and dated, and review them.</li>
+  <li><strong>Forgetting to monitor the monitoring.</strong> A broken logger looks like a quiet day. Alert on events received.</li>
+</ul>
+
+<section class="cheatsheet">
+  <h2 class="part">Quick-revision cheat sheet</h2>
+  <table class="annot">
+    <caption>Need to first choice</caption>
+    <thead><tr><th>Need</th><th>Choose</th><th>Remember</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Catch all errors</strong></td><td><code>onerror</code>, <code>unhandledrejection</code>, capture-phase <code>error</code></td><td>Install first. <code>crossorigin</code> plus CORS to avoid "Script error."</td></tr>
+      <tr><td><strong>Component errors</strong></td><td>React error boundary, Angular <code>ErrorHandler</code></td><td>Several small boundaries. They miss handlers and async code.</td></tr>
+      <tr><td><strong>Readable stacks</strong></td><td>Source maps uploaded by release</td><td>Never serve them publicly.</td></tr>
+      <tr><td><strong>Fewer, better issues</strong></td><td>Fingerprint: type, normalised message, top frames</td><td>Ignore line numbers, file hashes and extensions.</td></tr>
+      <tr><td><strong>Send reliably</strong></td><td>Batch, then <code>sendBeacon</code> or <code>keepalive</code> on exit</td><td>Backoff, bounded queue, event ids. No <code>unload</code>.</td></tr>
+      <tr><td><strong>Follow one request</strong></td><td><code>traceparent</code> trace id, OpenTelemetry</td><td>Own origins only. CORS must allow the header.</td></tr>
+      <tr><td><strong>Cut volume</strong></td><td>No debug, per-session sampling, rate limits</td><td>Keep all errors. Record the sample rate.</td></tr>
+      <tr><td><strong>Page someone</strong></td><td>Burn rate on an SLO, business metric, synthetic check</td><td>Symptoms, not causes. Every page has a runbook.</td></tr>
+      <tr><td><strong>Stop the damage</strong></td><td>Kill switch, halt rollout, roll back</td><td>Mitigate first. Hotfix is last and slowest.</td></tr>
+    </tbody>
+  </table>
+  <div class="cols">
+    <h3>The loop</h3>
+    <ul>
+      <li>Detect, alert, diagnose, fix, learn.</li>
+      <li>Measure MTTD and MTTR.</li>
+      <li>Ask first: what changed?</li>
+    </ul>
+    <h3>Context on every event</h3>
+    <ul>
+      <li>Release, session, route, browser, device.</li>
+      <li>Flags, trace id, opaque user id.</li>
+    </ul>
+    <h3>SLO maths</h3>
+    <ul>
+      <li>99.9% over 30 days: budget 0.1%, about 43 min.</li>
+      <li>Burn rate 1 = on plan. 14.4 = gone in about 2 days.</li>
+      <li>Two windows: long to confirm, short to clear.</li>
+    </ul>
+    <h3>Privacy</h3>
+    <ul>
+      <li>Allowlist fields, redact in the client.</li>
+      <li>Consent for analytics and replay.</li>
+      <li>Mask replay by default. Short retention.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="cheatsheet">
+  <h2 class="part">What to log and what never to log</h2>
+  <table class="annot">
+    <thead><tr><th>Area</th><th>Log this</th><th>Never log this</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Identity</strong></td><td>Opaque session id, hashed or internal user id</td><td>Email, name, phone, address, national id, full IP address</td></tr>
+      <tr><td><strong>Authentication</strong></td><td>Success and failure counts, method, error code</td><td>Passwords, access, refresh and ID tokens, API keys, cookies, one-time codes, security answers</td></tr>
+      <tr><td><strong>Payments</strong></td><td>Method type, outcome, provider error code, step reached</td><td>Card number, CVV, expiry, bank details, billing address</td></tr>
+      <tr><td><strong>Requests</strong></td><td>Method, URL pattern (<code>/orders/:id</code>), status, duration, request id, retry count</td><td>Full URLs with query strings, request and response bodies, <code>Authorization</code> and <code>Cookie</code> headers</td></tr>
+      <tr><td><strong>User input</strong></td><td>That a field changed or failed validation, the field name, the error code</td><td>Typed values, search text, chat messages, free-text notes, keystroke timing</td></tr>
+      <tr><td><strong>Errors</strong></td><td>Type, normalised message, stack, release, component stack, scrubbed breadcrumbs</td><td>Messages containing user data left unscrubbed, whole state-store dumps, storage contents</td></tr>
+      <tr><td><strong>Environment</strong></td><td>Browser family and version, OS, device class, viewport, connection type, locale, feature flags</td><td>Precise location, fingerprinting data (canvas, font lists), cross-site device ids</td></tr>
+      <tr><td><strong>Performance</strong></td><td>Web Vitals, long tasks, slow request timings</td><td>Anything that identifies a person in resource names or URLs</td></tr>
+      <tr><td><strong>Business events</strong></td><td>Event name, step, outcome, coarse buckets such as cart size</td><td>Items tied to a person when the product is sensitive (health, finance, children)</td></tr>
+      <tr><td><strong>Special categories</strong></td><td>Nothing, unless there is a clear legal basis and a review</td><td>Health, biometrics, religion, political views, data about children</td></tr>
+    </tbody>
+  </table>
+  <div class="cols">
+    <h3>Rules</h3>
+    <ul>
+      <li>An allowlist of fields. New fields are off until reviewed.</li>
+      <li>Redact in the client, then again on the server.</li>
+      <li>Strip query strings and fragments from URLs.</li>
+      <li>Error messages count as data. Scrub them.</li>
+    </ul>
+    <h3>Retention and access</h3>
+    <ul>
+      <li>Days for detail, months for aggregates.</li>
+      <li>Role-based access, an audit trail.</li>
+      <li>Delete by user id on request.</li>
+    </ul>
+    <h3>Defaults</h3>
+    <ul>
+      <li>No debug in production.</li>
+      <li>Replay masked by default, errors only.</li>
+      <li>Unknown event kinds are dropped.</li>
+    </ul>
+    <h3>Test it</h3>
+    <ul>
+      <li>Seed fake secrets in a test run.</li>
+      <li>Fail CI if they appear in any payload.</li>
+    </ul>
+  </div>
+</section>
+
+<h2 class="part newpage">Scenario-based practice questions</h2>
+<p>Ten situations of the kind interviewers set. Try each before reading the outline. The outlines give the order of thinking and the main points, and are not a complete essay.</p>
+
+<div class="scenario">
+<h3 class="q">S1. Users report a blank page after a release. How do you find and fix it?</h3>
+<div class="answer">
+<ul>
+  <li>Scope it: error rate by release, browser and route, and the business metric. Is it everyone or a segment?</li>
+  <li>Mitigate first: halt the rollout, flip the flag or roll back. Do not read code yet.</li>
+  <li>Diagnose with the top new issue: source-mapped stack, breadcrumbs, replay. Check start-up errors, failed chunk loads (a cached HTML pointing to deleted files), a missing polyfill and a CSP or CORS change.</li>
+  <li>Reproduce in the same browser with the same flags, write a failing test, ship a minimal hotfix through a canary, and verify with the error and business metrics.</li>
+  <li>Post-mortem: why detection took as long as it did, and what gate would have caught it.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S2. Errors spike only for Safari 16 users after a release.</h3>
+<div class="answer">
+<ul>
+  <li>Segment by browser and version and confirm the spike started with the release.</li>
+  <li>Read the stack: look for a newer syntax or API (regex lookbehind, <code>structuredClone</code>, a CSS feature) that this version lacks.</li>
+  <li>Mitigate: roll back, or flag the feature off for that browser.</li>
+  <li>Fix with a transpile target or a polyfill. Add that browser to the CI matrix, and add a browser-support check to the build.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S3. The team gets 200 alerts a day and the on-call engineer ignores them.</h3>
+<div class="answer">
+<ul>
+  <li>Measure the actionable rate: which alerts needed a person to act? Delete or demote the rest.</li>
+  <li>Move cause alerts (CPU, single errors) to dashboards. Page on symptoms and SLO burn.</li>
+  <li>Add damping (consecutive breaches), grouping of one incident into one notification, a cooldown and a minimum sample size.</li>
+  <li>Route by severity: only SEV1 pages. Give every alert an owner and a runbook, and review them monthly.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S4. A third-party tag slows the page and throws errors you cannot fix.</h3>
+<div class="answer">
+<ul>
+  <li>Detect it: errors by script URL, long tasks attributed to the origin, and the effect on INP and LCP with and without it.</li>
+  <li>Contain it: load it <code>async</code> or after interaction, with a timeout, a boundary around its use, and a kill switch in the tag manager.</li>
+  <li>Keep its errors out of your issue list (a separate project or ignore rule) but count them, and give the vendor evidence.</li>
+  <li>Agree a budget with the business owner, and review third parties regularly.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S5. Many error reports never arrive, especially from mobile users who close the tab.</h3>
+<div class="answer">
+<ul>
+  <li>Check delivery: are events sent from <code>unload</code> or with plain <code>fetch</code>? Those can be cancelled.</li>
+  <li>Batch, flush on <code>visibilitychange</code> to hidden and <code>pagehide</code> with <code>sendBeacon</code> or <code>fetch</code> with <code>keepalive</code>.</li>
+  <li>Add retry with backoff, a bounded queue and event ids so retries are safe to deduplicate.</li>
+  <li>Check ad blockers: use a first-party endpoint. Compare client counts with ingested counts and alert when they diverge.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S6. Stack traces say <code>app.min.js:1:74</code>, and many errors say "Script error."</h3>
+<div class="answer">
+<ul>
+  <li>Build source maps, upload them to the tracker from CI tagged with the release, and remove them from the public output.</li>
+  <li>Make sure every event carries the same release value, and keep old maps while old bundles can still run.</li>
+  <li>For "Script error.", serve scripts with <code>crossorigin="anonymous"</code> and an <code>Access-Control-Allow-Origin</code> header, or drop errors from third-party scripts you cannot control.</li>
+  <li>Add a CI check that the uploaded map matches the build.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S7. Checkout conversion dropped 8% since yesterday, but there are no new errors.</h3>
+<div class="answer">
+<ul>
+  <li>No error does not mean no failure: a handler may not be attached, a button may be hidden, or a script may never load.</li>
+  <li>Segment the funnel by release, browser, device, region and flag, and find the step where users drop.</li>
+  <li>Watch replays of sessions that stop at that step, and compare with the last good release.</li>
+  <li>Mitigate by rolling back or flagging off the suspect change. Add a business-metric alert and a synthetic checkout test.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S8. The logging bill tripled this month.</h3>
+<div class="answer">
+<ul>
+  <li>Find the source: volume by event type, release and fingerprint. A loop in one release is the usual cause.</li>
+  <li>Stop it: rate limit by fingerprint, fix or flag off the loop, and use spike protection.</li>
+  <li>Reduce the baseline: no debug in production, per-session sampling for info, smaller events, shorter retention.</li>
+  <li>Add an alert on usage itself, and review sampling rates against the questions you actually ask.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S9. A privacy review finds emails and tokens in your logs.</h3>
+<div class="answer">
+<ul>
+  <li>Contain: restrict access to the data, and purge or redact the affected records. Check where it was copied (vendors, backups).</li>
+  <li>Find the sources: URLs with query strings, error messages, request bodies, breadcrumbs and replay.</li>
+  <li>Fix at the source with an allowlist, key and pattern redaction in the client, URL stripping and masked replay. Redact again on the server.</li>
+  <li>Prevent: a CI test that seeds fake secrets and fails if they appear in any payload, plus retention limits and consent gating.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S10. Some users see a 5-second delay on one action. Where is the time going?</h3>
+<div class="answer">
+<ul>
+  <li>Segment slow sessions by device, network, region and release to see what they share.</li>
+  <li>Use a trace: the span tree for a slow request shows whether time goes in the browser, the gateway, a service or the database. Find a slow trace by its trace id in the error or event.</li>
+  <li>Compare p50 and p95, since a few slow queries or a cold cache can hide behind a good average.</li>
+  <li>Fix the widest span, then add a latency SLO and alert for that action.</li>
+</ul>
+</div>
+</div>
+
+<h2 class="part newpage">Further reading</h2>
+<p>Primary sources worth opening after this chapter. Titles describe what each covers. I did not copy their wording, and I could not open every page from the sandbox where this chapter was written (VERIFY the links and the current tool details before relying on them).</p>
+<ul>
+  <li><strong>OpenTelemetry documentation</strong> (opentelemetry.io/docs): signals, the browser SDK, context propagation and the Collector.</li>
+  <li><strong>Google, Site Reliability Engineering book and Workbook</strong> (sre.google/books): monitoring distributed systems, service level objectives, alerting on SLOs, and postmortem culture.</li>
+  <li><strong>W3C Trace Context</strong> (w3.org/TR/trace-context): the <code>traceparent</code> header.</li>
+  <li><strong>Sentry documentation, "Source Maps" and "Releases"</strong> (docs.sentry.io): uploading maps and tagging releases. Other trackers describe the same flow.</li>
+  <li><strong>MDN Web Docs, <code>Navigator.sendBeacon()</code>, the Page Visibility API and the Reporting API</strong> (developer.mozilla.org): delivery on page exit and browser-generated reports.</li>
+  <li><strong>web.dev, "Best practices for measuring Web Vitals in the field"</strong> (web.dev): collecting and sending vitals reliably.</li>
+</ul>
+
+<h2 class="part">Editorial notes</h2>
+<div class="editorial">
+  <ul>
+    <li><strong>Structure:</strong> topics are numbered H2 (<a class="numref" href="#s5-intro"></a> to <a class="numref" href="#s5-interview"></a>) and subtopics numbered H3. Every subtopic has at least one figure that the text refers to. Each topic ends with its own Most Asked Interview Questions block (28 questions, 200 to 340 words each, with follow-ups). The end of the chapter has common mistakes, a cheat sheet, the log and never-log table on one page, and 10 scenarios. Your outline was followed in order.</li>
+    <li><strong>Roadmap change:</strong> this chapter takes the number 5, so I renumbered the planned chapters after it. The planned "State Management" chapter is dropped because topic 4.12 covers it. The planned "Testing, Monitoring and Observability" chapter becomes "Testing and Quality", since monitoring is now here.</li>
+    <li><strong>Not repeated from earlier chapters:</strong> Web Vitals and how to measure them (Chapter 3), retries and backoff, CORS, and WebSockets (Chapter 1), CSP and what attackers read (Chapter 2), and the outbox and storage rules (Chapter 4). They are linked. This chapter adds the observability view: what to send, how to group, deliver, alert and respond.</li>
+    <li><strong>Diagrams:</strong> "reference and adapt from existing sources and credit them" was done as concept credit only. Every diagram was drawn again from scratch, and figures whose idea comes from OpenTelemetry, Google's SRE book, Sentry or MDN documentation carry a credit line. No image was copied or embedded, because I could not check licenses from the sandbox. Sources are in <code>SOURCES.md</code>.</li>
+    <li><strong>Honest findings:</strong> in my local test, a plain <code>fetch</code> sent on page exit still arrived, so the demo cannot show the loss. The chapter says that only <code>keepalive</code> and <code>sendBeacon</code> are guaranteed and that the failure appears on slow links. The naive alert fired 1,613 times in a simulated month against 2 for the burn-rate alert, and the simulation is seeded, so it shows the shape and not a measurement of a real system.</li>
+    <li><strong>Examples not fully run:</strong> the OpenTelemetry and Sentry files were syntax-checked only. The React error boundary and the Angular error handler were not parsed or run, because there is no package access in the sandbox. Everything else ran, with Node alone or with headless Chromium on a local server.</li>
+    <li><strong>Tool details are volatile:</strong> the comparison of Sentry, Datadog, New Relic, LogRocket, Grafana, ELK and Google Analytics describes what each is built for, and pricing, features and SDK option names are marked VERIFY. Several of them were not checked against live documentation.</li>
+    <li><strong>Marked VERIFY:</strong> vendor features and cost models, the <code>keepalive</code> size limit, Global Privacy Control and consent rules (not legal advice), the OpenTelemetry browser SDK status and package names, Sentry option names, Faro and Prometheus ingestion paths, and every external link.</li>
+    <li><strong>Trade-offs</strong> appear as tables inside the topics where the choice arises, so there is no separate Trade-offs part.</li>
+  </ul>
+</div>
