@@ -93,6 +93,9 @@
   <figcaption>The testing pyramid and the testing trophy: where each puts most of its tests</figcaption>
   <p class="credit">Concept: the test pyramid as described by Martin Fowler ("TestPyramid", "The Practical Test Pyramid") and the testing trophy from Kent C. Dodds ("The Testing Trophy and Testing Classifications"). Redrawn from scratch, no image copied.</p>
 </figure>
+<p>
+  The two shapes are compared side by side in <a class="figref" href="#f7-shapes-table"></a>.
+</p>
 <figure class="diagram" id="f7-shapes-table">
   <table class="stack">
     <thead><tr><th></th><th>Pyramid</th><th>Trophy</th></tr></thead>
@@ -188,6 +191,7 @@
   <li><strong>Skip:</strong> that React renders, private methods, internal state, class names, the number of renders, and trivial getters.</li>
 </ul>
 <p><strong>The test of a test.</strong> If it fails, would I want to know today? And would it still pass after a harmless refactor? If it would not survive a refactor, it tests implementation, and costs more than it gives.</p>
+<p><strong>How I decide.</strong> I ask what a failure would cost and which level finds it most cheaply. If a type checker, a lint rule or monitoring already covers the risk, or if the code is trivial and has no logic, a test adds maintenance cost and little confidence, so I leave it out and say why.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Should you test third-party components? (Test your use of them, not their internals.)</li>
@@ -253,18 +257,17 @@
 <figure class="diagram" id="f7-mock-layers">
   <pre class="mermaid">
 flowchart TB
-  C["Component"] -->|"calls"| A["API client function"]
-  A -->|"calls"| F["fetch"]
-  F -->|"HTTP request"| N["Network"]
-  N -->|"served by"| S["Real server"]
-  L1["Level 1: replace the API function"] -->|"cut here"| A
-  L2["Level 2: replace fetch"] -->|"cut here"| F
-  L3["Level 3: intercept the network (MSW, page.route)"] -->|"cut here"| N
-  L4["Level 4: no mock, real server"] -->|"cut here"| S
+  C["Component"] -->|"calls"| A["API client function: level 1 replaces this"]
+  A -->|"calls"| F["fetch: level 2 replaces this"]
+  F -->|"sends a request"| N["Network: level 3 intercepts here (MSW)"]
+  N -->|"served by"| S["Real server: level 4 uses no mock"]
   </pre>
   <figcaption>Where to cut: the four layers at which a test can replace the real server</figcaption>
   <p class="credit">Concept: the idea of mocking at the network boundary from the Mock Service Worker documentation and Kent C. Dodds's writing on mocking. Redrawn from scratch, no image copied.</p>
 </figure>
+<p>
+  <a class="figref" href="#f7-mock-table"></a> compares the four layers by what still runs for real in each.
+</p>
 <figure class="diagram" id="f7-mock-table">
   <table class="stack">
     <thead><tr><th>Cut point</th><th>What runs for real</th><th>Strength</th><th>Weakness</th></tr></thead>
@@ -291,8 +294,22 @@ flowchart TB
 </p>
 <pre><code class="language-javascript" data-src="07-testing/search-controller.js"></code></pre>
 <pre><code class="language-javascript" data-src="07-testing/mocking.test.js"></code></pre>
+<figure class="diagram" id="f7-async-habits">
+  <table class="stack">
+    <thead><tr><th>Problem</th><th>Weak approach</th><th>Better approach</th></tr></thead>
+    <tbody>
+      <tr><td>Code that waits (debounce, throttle, timeout, polling)</td><td>Sleep in the test for the same time</td><td>Fake timers: advance the clock by an exact amount, and check the boundary (299 ms, then 1 ms more)</td></tr>
+      <tr><td>Code that reads the date</td><td>Compare with the current time, and hope</td><td>Fix the date for the test (<code>mock.timers</code> with <code>Date</code>, or inject a clock)</td></tr>
+      <tr><td>Two requests that may answer in either order</td><td>Rely on the real order of replies</td><td>Hand-resolved promises: the test decides which reply comes first</td></tr>
+      <tr><td>Async test body</td><td>Forget to <code>await</code> or return, so the test passes early</td><td>Always <code>await</code> or return the promise, and assert after it settles</td></tr>
+      <tr><td>Failure paths</td><td>Test only the success</td><td>Reject the fake and assert the loading then error states</td></tr>
+      <tr><td>Clean-up</td><td>Leave fake timers on</td><td>Restore the real clock in an <code>afterEach</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>Habits for testing time and asynchronous code</figcaption>
+</figure>
 <p>
-  More async rules. <strong>Always return or await the promise</strong> from an async test, or it passes before the assertion runs. <strong>Test the failure path</strong> as seriously as the success path: in the example, a rejected request produced a loading state followed by an error state with the message. <strong>Do not use real sleeps.</strong> Wait for a condition, or control time. And <strong>restore real timers</strong> after each test.
+  <a class="figref" href="#f7-async-habits"></a> sums up the habits. More async rules. <strong>Always return or await the promise</strong> from an async test, or it passes before the assertion runs. <strong>Test the failure path</strong> as seriously as the success path: in the example, a rejected request produced a loading state followed by an error state with the message. <strong>Do not use real sleeps.</strong> Wait for a condition, or control time. And <strong>restore real timers</strong> after each test.
 </p>
 
 <h3 id="s7-hooks">Testing hooks, services and utilities</h3>
@@ -315,6 +332,9 @@ test('increments and resets', () => {
 // Angular service, no component needed:
 //   TestBed.configureTestingModule({ providers: [CartService, { provide: PricingApi, useValue: fakeApi }] });
 //   const cart = TestBed.inject(CartService);</code></pre>
+<p>
+  <a class="figref" href="#f7-unit-targets"></a> lists the usual unit test targets, how to test each, and the trap to avoid.
+</p>
 <figure class="diagram" id="f7-unit-targets">
   <table class="stack">
     <thead><tr><th>Target</th><th>How to test it</th><th>Watch out for</th></tr></thead>
@@ -343,6 +363,7 @@ test('increments and resets', () => {
   <li><strong>Bad signs:</strong> logic inside the test, testing private methods, one test checking five things, mocks that mirror the implementation, tests that need a sleep.</li>
 </ul>
 <p><strong>Example.</strong> My cart tests cover 49.99, 50 and 200 for a 50-or-more discount, because boundary bugs hide there, and the rounding trap where 0.1 times 3 is 0.30000000000000004.</p>
+<p><strong>A test of a test.</strong> Ask whether a plausible bug in the code would make this test fail, and whether a harmless refactor would leave it passing. If both answers are yes, the test is good. If either is no, rewrite it or delete it.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>How many assertions per test? (One behaviour, which may need several assertions. Many unrelated assertions make failures unclear.)</li>
@@ -401,6 +422,7 @@ test('increments and resets', () => {
   <li><strong>Design tip:</strong> keep logic in plain functions and classes, and make hooks and components thin wrappers. Then most testing needs no framework at all.</li>
 </ul>
 <p><strong>What not to do.</strong> Do not test that the framework calls your lifecycle method, and do not assert on private fields.</p>
+<p><strong>What to avoid.</strong> Do not test the internals of the framework, such as whether a hook re-rendered a certain number of times. Check the values and effects that a component or a caller depends on, and test the component that uses the hook when the behaviour matters more than the hook.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Why wrap in act? (So that React flushes state updates and effects before you assert.)</li>
@@ -510,6 +532,9 @@ test('increments and resets', () => {
 <p>
   The last part of the script compares two ways to mock, on an app with a typo in the URL (<code>/api/order</code> instead of <code>/api/orders</code>). A test that <strong>replaced the API function</strong> with a fake passed, because the fake replaced the very code that had the bug. A test that <strong>mocked the network</strong> failed, because the request did not match any handler and the screen showed its error state. That is the case for mocking at the network edge, and it is why MSW can be set to fail on any request that no handler describes (<code>onUnhandledRequest: 'error'</code>). The remaining risk is that handlers drift from the real API, which contract tests address (<a class="secref" href="#s7-contract"></a>).
 </p>
+<p>
+  <a class="figref" href="#f7-msw-table"></a> shows the screen states that a network mock can produce, and how.
+</p>
 <figure class="diagram" id="f7-msw-table">
   <table class="stack">
     <thead><tr><th>Situation to test</th><th>How to produce it with a network mock</th></tr></thead>
@@ -582,6 +607,7 @@ test('increments and resets', () => {
   <li><strong>Variants:</strong> <code>getBy</code> throws when missing, <code>queryBy</code> returns null (use it to assert absence), <code>findBy</code> waits for async updates.</li>
 </ul>
 <p><strong>Related.</strong> Prefer <code>userEvent</code> to <code>fireEvent</code>, since it performs the whole sequence of events a real interaction produces. Playwright's locators follow the same order.</p>
+<p><strong>When a query is hard to write.</strong> That is often a signal about the product: if you cannot find a control by role and name, a screen reader user probably cannot either. Fix the markup first, and use a test id only for elements that have no accessible meaning.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>How do you assert that something is not there? (<code>queryBy</code> and expect null, or <code>waitForElementToBeRemoved</code> for something that disappears.)</li>
@@ -603,6 +629,7 @@ test('increments and resets', () => {
 </ul>
 <p><strong>Evidence.</strong> My app had a URL typo. Mocking the API function passed, and mocking the network failed, which was the right result. I also tested six screen states this way and each was correct.</p>
 <p><strong>Alternatives.</strong> Angular's <code>HttpTestingController</code> for Angular HTTP, or an injected client for pure unit tests.</p>
+<p><strong>Where it fits.</strong> I use network mocks for component and integration tests and for Storybook, call a real backend only in a few end-to-end tests, and add contract tests so that the handlers cannot silently drift from the real API.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>How do you keep mocks close to the real API? (Generate them from an OpenAPI schema or record real responses, and verify with contract tests.)</li>
@@ -622,6 +649,7 @@ test('increments and resets', () => {
   <li><strong>Split:</strong> keep most tests in jsdom, and move the layout- and focus-heavy components to a browser.</li>
 </ul>
 <p><strong>Evidence.</strong> In my test, a component test in real Chromium took about 99 ms including a fresh page. That is affordable for the components that need it.</p>
+<p><strong>How to decide.</strong> Start in jsdom. When a test needs a size, a scroll position, a real focus order or a style, move that one test to a browser runner, and keep the rest where they are, so that the suite stays fast.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>How do you test something that depends on size, in jsdom? (Mock the measurement, or move that test to a real browser.)</li>
@@ -679,6 +707,9 @@ flowchart TB
   <figcaption>Actionability checks before a click: wait for the element to be ready, then act</figcaption>
   <p class="credit">Concept: the auto-waiting and actionability checks described in the Playwright documentation ("Auto-waiting"). Redrawn from scratch, no image copied.</p>
 </figure>
+<p>
+  <a class="figref" href="#f7-e2e-habits"></a> lists the habits that follow from these two ideas.
+</p>
 <figure class="diagram" id="f7-e2e-habits">
   <table class="stack">
     <thead><tr><th>Habit</th><th>Avoid</th><th>Prefer</th></tr></thead>
@@ -719,16 +750,19 @@ flowchart TB
   The script reproduces the two most common causes, and runs each test 30 times against a server whose answer takes between 20 and 400 ms. A test that <strong>sleeps 200 ms and then reads the result</strong> failed in 18 of 30 runs. The same check written as <strong>wait until "Loaded" appears</strong> failed in none, because it waits exactly as long as needed. A "cart is empty" test that <strong>shares server state</strong> with an "add item" test failed in 11 of 30 runs, whenever the random order put the add first. With <strong>a reset before every test</strong> it failed in none.
 </p>
 <pre><code class="language-javascript" data-src="07-testing/flaky-e2e.js"></code></pre>
+<p>
+  <a class="figref" href="#f7-flaky-flow"></a> shows a process for dealing with a flaky test once it is found.
+</p>
 <figure class="diagram" id="f7-flaky-flow">
   <pre class="mermaid">
 flowchart TB
-  A["A test failed, then passed on retry"] -->|"record it"| B["Quarantine: run it, do not block the build"]
+  A["Failed, then passed on retry"] -->|"record it"| B["Quarantine, keep running it"]
   B -->|"reproduce"| C["Run it 50 times, alone and in parallel"]
-  C -->|"fails alone?"| D["Timing or fragile locator: fix the wait"]
-  C -->|"fails only with others?"| E["Shared state: isolate the data"]
-  D -->|"fixed"| F["Bring it back, watch the retry rate"]
+  C -->|"fails alone"| D["Fix the wait or locator"]
+  C -->|"fails with others"| E["Isolate the data"]
+  C -->|"no fix soon"| G["Delete it, cover the risk elsewhere"]
+  D -->|"fixed"| F["Bring it back, watch retries"]
   E -->|"fixed"| F
-  C -->|"cannot fix soon"| G["Delete it or cover the risk another way"]
   </pre>
   <figcaption>A process for flaky tests: quarantine, reproduce, find the cause, fix or delete</figcaption>
 </figure>
@@ -760,13 +794,28 @@ flowchart TB
 
 <h3 id="s7-parallel">Parallelisation, sharding and run time</h3>
 <p>
-  End-to-end suites are slow, so most of the engineering is about running them in parallel without losing reliability. A <strong>worker</strong> is a process that runs tests, and tools run several at once on one machine. <strong>Sharding</strong> splits the suite across several machines (<code>--shard=2/4</code>). Both need <strong>independent tests</strong>, which is why isolation comes first. The simulation shows the effect on a suite of 240 tests (about 27 minutes of work if run one after another): two workers cut it to 14 minutes, four to 7, eight to 3.5 and sixteen to 1.8, close to a straight line, until the slowest test or file sets a floor. Running tests of a file together costs a little more in start-up time, and a few very long tests make the schedule uneven, so splitting long tests is as valuable as adding machines.
+  End-to-end suites are slow, so most of the engineering is about running them in parallel without losing reliability. A <strong>worker</strong> is a process that runs tests, and tools run several at once on one machine. <strong>Sharding</strong> splits the suite across several machines (<code>--shard=2/4</code>). Both need <strong>independent tests</strong>, which is why isolation comes first. The simulation shows the effect on a suite of 240 tests (about 27 minutes of work if run one after another): two workers cut it to 14 minutes, four to 7, eight to 3.5 and sixteen to 1.8, close to a straight line, until the slowest test or file sets a floor (<a class="figref" href="#f7-parallel-results"></a>: at 32 workers, spreading single tests still halves the time, and whole files stop at 1.9 minutes). Running tests of a file together costs a little more in start-up time, and a few very long tests make the schedule uneven, so splitting long tests is as valuable as adding machines.
 </p>
 <pre><code class="language-javascript" data-src="07-testing/parallel-sim.js"></code></pre>
 <p>
   The second half of the output is the argument for fixing flakiness and not for relying on retries. A suite fails if <strong>any</strong> test fails, so small flake rates multiply: with 200 tests that each fail 1% of the time for no reason, 87% of runs fail without a real bug. Two retries bring that to about 0.02%, and the build looks healthy, but each retried test still ran three times, so the suite is slower and the flaky tests are hidden. The configuration file shows the settings that belong together: parallel workers, a fixed number on CI, one retry on CI only, <code>forbidOnly</code> to catch a stray <code>test.only</code>, traces recorded on the first retry, three browser engines and a mobile profile.
 </p>
 <pre><code class="language-javascript" data-src="07-testing/playwright.config.js"></code></pre>
+<figure class="diagram" id="f7-parallel-results">
+  <table class="stack">
+    <thead><tr><th>Workers or machines</th><th>Minutes, tests spread evenly</th><th>Minutes, whole files assigned</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td>28.1</td><td>27.9</td></tr>
+      <tr><td>2</td><td>14.1</td><td>14.0</td></tr>
+      <tr><td>4</td><td>7.0</td><td>7.2</td></tr>
+      <tr><td>8</td><td>3.5</td><td>3.6</td></tr>
+      <tr><td>16</td><td>1.8</td><td>1.9</td></tr>
+      <tr><td>32</td><td>0.9</td><td>1.9</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Simulated run time of a 240-test suite by number of workers (seeded simulation, not a benchmark)</figcaption>
+</figure>
+
 <h5 class="qhead">Most Asked Interview Questions</h5>
 
 <div class="qa">
@@ -780,6 +829,7 @@ flowchart TB
   <li><strong>Criteria:</strong> browser coverage (Safari matters), team language, debugging experience, parallel run cost, the existing suite and who maintains it.</li>
 </ul>
 <p><strong>What matters more.</strong> Habits: role-based locators, waiting for conditions, isolated data, stubbed third parties and short tests. A badly written Playwright suite is as flaky as a badly written Selenium one.</p>
+<p><strong>How I would decide in a team.</strong> I would try the same two journeys in the candidates for a day, and compare writing speed, failure messages, CI cost and browser coverage, then choose with the people who will maintain the suite, and write down the reasons.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Why does Safari coverage need WebKit? (Emulating a phone in Chromium changes the viewport, not the rendering engine.)</li>
@@ -820,6 +870,7 @@ flowchart TB
   <li><strong>Reduce:</strong> keep end-to-end tests for critical journeys, and move the rest down to component tests.</li>
   <li><strong>Order:</strong> run fast checks first, and run end-to-end tests only if they pass.</li>
 </ul>
+<p><strong>Order of work.</strong> Make tests independent before making them parallel, because running dependent tests in parallel only makes the failures more random. Then shard, and then look at which journeys can move down to component tests.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>How many workers? (As many as the machine and the app under test can handle without timeouts. More workers can cause flakiness through load.)</li>
@@ -909,6 +960,9 @@ flowchart TB
 </p>
 <pre><code class="language-javascript" data-src="07-testing/png-diff.js"></code></pre>
 <pre><code class="language-javascript" data-src="07-testing/visual-diff.js"></code></pre>
+<p>
+  <a class="figref" href="#f7-visual-results"></a> shows what the script measured.
+</p>
 <figure class="diagram" id="f7-visual-results">
   <table class="stack wide">
     <thead><tr><th>Change made to the card</th><th>Pixels changed, tolerance 0</th><th>Pixels changed, tolerance 8</th><th>What a good test does</th></tr></thead>
@@ -1130,6 +1184,9 @@ flowchart TB
 </p>
 <pre><code class="language-javascript" data-src="07-testing/contract-test.js"></code></pre>
 <pre><code class="language-javascript" data-src="07-testing/pact-consumer.test.js"></code></pre>
+<p>
+  <a class="figref" href="#f7-contract-results"></a> shows the result of the contract against the three versions.
+</p>
 <figure class="diagram" id="f7-contract-results">
   <table class="stack">
     <thead><tr><th>Provider version</th><th>Change</th><th>Result</th></tr></thead>
@@ -1150,6 +1207,9 @@ flowchart TB
   Users arrive with different <strong>engines</strong> (Blink in Chrome and Edge, WebKit in Safari and every browser on iPhone, Gecko in Firefox), <strong>screen sizes</strong>, <strong>input types</strong> (mouse, touch, keyboard) and <strong>pixel densities</strong>. Two different things need testing, and people confuse them. <strong>Emulation</strong> changes the viewport, pixel ratio, touch support and user agent inside one engine. It is cheap and finds layout and input problems. <strong>Real engines and devices</strong> are the only way to find rendering and API differences. The script below loads one page in a desktop profile and in three device profiles (iPhone 13, Pixel 7, iPad) and reads what the page sees. All four ran in Chromium, because that is the only engine installed in the sandbox.
 </p>
 <pre><code class="language-javascript" data-src="07-testing/cross-device.js"></code></pre>
+<p>
+  <a class="figref" href="#f7-cross-results"></a> shows what the page saw in each profile.
+</p>
 <figure class="diagram" id="f7-cross-results">
   <table class="stack wide">
     <thead><tr><th>Profile</th><th>Viewport</th><th>Pixel ratio</th><th>Touch</th><th>Hover input</th><th>Menu button</th><th>Nav links visible</th></tr></thead>
@@ -1164,6 +1224,9 @@ flowchart TB
 </figure>
 <p>
   The emulated profiles behaved as a user would expect: phones switched to the menu button and hid the links (the media query for 600 pixels matched), the tablet at 810 pixels kept the links, and the touch devices reported no hover input, so the hover-only tip was hidden. These are the checks emulation does well: <strong>responsive layout</strong>, <strong>touch and hover</strong>, <strong>pixel density</strong>. It cannot show that Safari renders a flex gap differently, that Firefox lacks a newer API, or that an iPhone adjusts viewport height when the address bar moves. Those need the <strong>real engines</strong>: Playwright runs Chromium, Firefox and WebKit from one test file (the <code>projects</code> list in the configuration shown earlier), and cloud services (BrowserStack, Sauce Labs, LambdaTest, VERIFY) provide real devices for the last mile.
+</p>
+<p>
+  <a class="figref" href="#f7-browser-matrix"></a> turns this into a practical approach.
 </p>
 <figure class="diagram" id="f7-browser-matrix">
   <table class="stack">
@@ -1276,6 +1339,9 @@ flowchart TB
   Coverage said the weak file was perfect: <strong>100% of lines, branches and functions</strong> in <code>cart.js</code>, from one test. The real suite scored 100% of lines and 100% of functions but only 95.45% of branches, so by the numbers the weak file looks better. To see which suite protects the code, the second script does <strong>mutation testing</strong> by hand: it makes ten small changes to <code>cart.js</code> that look like real mistakes (a <code>&gt;=</code> turned into <code>&gt;</code>, a multiplication into an addition, a plus into a minus) and runs both suites against each broken copy. A change that makes a test fail is <strong>caught</strong> (killed), and one that no test notices has <strong>survived</strong>.
 </p>
 <pre><code class="language-javascript" data-src="07-testing/mutation-demo.js"></code></pre>
+<p>
+  <a class="figref" href="#f7-coverage-results"></a> puts the two measures side by side.
+</p>
 <figure class="diagram" id="f7-coverage-results">
   <table class="stack">
     <thead><tr><th>Suite</th><th>Line coverage of cart.js</th><th>Branch coverage</th><th>Mutants caught (of 10)</th><th>Mutation score</th></tr></thead>
@@ -1288,6 +1354,9 @@ flowchart TB
 </figure>
 <p>
   The weak suite let nine of ten bugs through, including a change that made the discount 1% instead of 10%, and one that added the discount instead of subtracting it. A coverage gate at 100% would have approved it. The real suite caught nine. The survivor is instructive: changing <code>qty &lt; 0</code> to <code>qty &lt; -1</code> was not noticed by <em>either</em> suite, which means no test checks that a quantity of exactly <code>-1</code> is rejected, a missing case that the mutation score found and the coverage number could not. That is the practical use of mutation testing: <strong>each surviving mutant is a question about a missing test</strong>. Tools such as <strong>Stryker</strong> (JavaScript and TypeScript) automate it. It is slow, since it runs the tests many times, so run it on changed files or on a schedule, and not on every commit.
+</p>
+<p>
+  <a class="figref" href="#f7-coverage-use"></a> sums up what coverage is good for and what it is not.
 </p>
 <figure class="diagram" id="f7-coverage-use">
   <table class="stack">
@@ -1354,6 +1423,9 @@ flowchart TB
 </p>
 <pre><code class="language-yaml" data-src="07-testing/ci-tests.yml"></code></pre>
 <pre><code class="language-javascript" data-src="07-testing/vitest.config.js"></code></pre>
+<p>
+  <a class="figref" href="#f7-pipeline-rules"></a> lists the rules that keep such a pipeline trusted.
+</p>
 <figure class="diagram" id="f7-pipeline-rules">
   <table class="stack">
     <thead><tr><th>Rule</th><th>Reason</th></tr></thead>
@@ -1964,7 +2036,7 @@ flowchart TB
 <h2 class="part">Editorial notes</h2>
 <div class="editorial">
   <ul>
-    <li><strong>Structure:</strong> topics are numbered H2 (<a class="numref" href="#s7-why"></a> to <a class="numref" href="#s7-interview"></a>) and subtopics numbered H3. Every subtopic has at least one figure that the text refers to. Each topic ends with its own Most Asked Interview Questions block (32 questions, with follow-ups). The end of the chapter has common mistakes, a cheat sheet, a tool comparison table and 10 scenarios. Your outline was followed in order.</li>
+    <li><strong>Structure:</strong> topics are numbered H2 (<a class="numref" href="#s7-why"></a> to <a class="numref" href="#s7-interview"></a>) and subtopics numbered H3. Every subtopic has at least one figure that the text refers to. Each topic ends with its own Most Asked Interview Questions block (31 questions, with follow-ups). The end of the chapter has common mistakes, a cheat sheet, a tool comparison table and 10 scenarios. Your outline was followed in order.</li>
     <li><strong>Roadmap change:</strong> this chapter takes the number 7, so the planned chapters after it moved down one place: Rendering Patterns is 8, Application Architecture 9, Micro-Frontends 10, Internationalization 11, the RADIO framework 12 and the case studies 13.</li>
     <li><strong>Diagrams:</strong> "reference and adapt from existing sources and credit them" was done as concept credit only. Every diagram was drawn again from scratch, and figures whose idea comes from Martin Fowler, Kent C. Dodds, the Testing Library, Playwright, Storybook, Chromatic or Pact documentation carry a credit line. No image was copied or embedded, because I could not check licenses from the sandbox. The Mermaid diagrams could not be rendered in the sandbox (no package access), so they were checked with a size estimator and not by eye. Sources are in <code>SOURCES.md</code>.</li>
     <li><strong>What the examples can and cannot show:</strong> Jest, Vitest, React Testing Library, MSW, Cypress, Storybook and Pact cannot be installed in the sandbox. The unit-test examples therefore use Node's built-in <code>node:test</code>, whose <code>mock.fn</code>, <code>mock.method</code> and <code>mock.timers</code> work like those in Jest and Vitest. The browser examples ran in headless Chromium only, so engine differences (Safari, Firefox) are described and not measured. The simulations (parallel run time, flake probability) use fixed seeds and models and show the shape of the effect, not benchmarks.</li>
