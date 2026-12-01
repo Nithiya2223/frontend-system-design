@@ -176,3 +176,43 @@ Ran and produced the numbers quoted: structured-logger, sampling, error-grouping
 Syntax-checked only: opentelemetry-web.js, sentry-init.js.
 Not parsed or run (no JSX or TypeScript tooling and no npm): ErrorBoundary.jsx, angular-error-handler.ts.
 Simulations (SLO, anomaly, alerts, rollout) use seeded random numbers, so they show the shape of the effect and are not measurements of a real system.
+
+## Chapter 6: Accessibility
+
+All prose, code and diagrams are original. Facts below describe public standards and documentation, and several pages were not opened from the sandbox. Legal dates and scope change, so they are marked VERIFY in the text. This is not legal advice.
+
+### Facts and where they come from
+| Fact in the chapter | Source (VERIFY before quoting in writing) |
+|---|---|
+| WCAG 2.2 became a W3C Recommendation in October 2023, adds nine criteria, removes 4.1.1 Parsing. Contrast 4.5:1 text, 3:1 large text and UI components. Target size 24 x 24 CSS px. Reflow at 320 CSS px. Flashing limit of three per second | W3C WCAG 2.2 and "Understanding WCAG" |
+| ARIA rules, roles, keyboard patterns (tabs, menu, dialog, combobox, grid, tree, slider) | W3C WAI-ARIA and ARIA Authoring Practices Guide |
+| ADA Title II web rule uses WCAG 2.1 AA. Compliance dates extended by one year in April 2026 (large entities April 2027, small April 2028) | ada.gov web rule pages and the DOJ interim final rule, found by web search on 2026-11-18 |
+| European Accessibility Act applies from 28 June 2025. EN 301 549 refers to WCAG 2.1 AA. Microenterprises providing services are exempt | EU Directive 2019/882 and summaries found by web search on 2026-11-18 |
+| Section 508 refers to WCAG 2.0 A and AA | US Access Board Section 508 refresh. Not re-checked |
+| About one in six people live with a significant disability | World Health Organization estimate. Marked VERIFY |
+| Automated tools find roughly a third to a half of issues | Government audit studies (about 30 to 40 percent of problems) and Deque analysis (a higher share by count). Marked VERIFY and hedged |
+| Common failures: low contrast, missing alt, missing labels, empty links and buttons, missing language | WebAIM Million survey. Marked VERIFY |
+| Colour vision deficiency about 8% of men, 0.5% of women | Common statistic. Marked VERIFY |
+| Permanent, temporary and situational view of disability | Microsoft Inclusive Design toolkit |
+
+### Concept credits for redrawn diagrams
+Every diagram was drawn again from scratch (Mermaid or a table). No image was copied or embedded. License status of the originals was not checked.
+
+| Figure (chapter 6) | Idea taken from |
+|---|---|
+| Permanent, temporary, situational table | Microsoft Inclusive Design toolkit |
+| POUR principles | W3C "Understanding WCAG", web.dev Learn Accessibility |
+| DOM to accessibility tree | web.dev Learn Accessibility, Chrome DevTools accessibility documentation |
+| Alt text decision flow | W3C WAI Images tutorial, web.dev images lesson |
+| Modal focus trap | ARIA Authoring Practices Guide, MDN dialog element |
+| Contrast thresholds | W3C "Understanding WCAG" 1.4.3 and 1.4.11, WebAIM |
+| Audit process | W3C WAI WCAG-EM |
+| Combobox contract | ARIA Authoring Practices Guide "Combobox with listbox popup" |
+
+### Items marked VERIFY in Chapter 6
+Legal dates and scope; the global disability estimate; screen reader survey data and browser pairings; WebAIM figures; the share of issues automation finds; library and option names (jsx-a11y, jest-axe, @axe-core/playwright, Storybook, Angular CDK, React Aria); browser support for `inert`, `popover` and `dialog` details; whether `inert` content is exposed in the accessibility tree (it was in the Chromium test); every external link.
+
+### Code verification for Chapter 6 (Node 22, Playwright 1.62 with Chromium, sandbox without network)
+Ran and produced the results quoted: contrast, a11y-tree, semantic-vs-div, keyboard-widgets (with tabs-widget), hiding-content, form-a11y, live-regions (with announcer), focus-modal, spa-route-focus, media-preferences, reflow-zoom, mini-audit (with bad-page and good-page), combobox-test (with combobox). The browser demos read Chrome's accessibility tree and drive the keyboard. They cannot hear a screen reader.
+Syntax-checked only: eslint.config.js, storybook-a11y.js, playwright-axe.spec.js.
+Not parsed or run (no JSX, TypeScript or npm): Dialog.jsx, route-focus.jsx, angular-a11y.ts, jest-axe.test.js, a11y-ci.yml.

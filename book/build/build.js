@@ -719,7 +719,7 @@ async function main() {
     /* Every id must be unique in the full book, or links and page numbers would point at the wrong place. */
     const owner = new Map();
     for (const c of chapters) {
-      for (const m of c.html.matchAll(/\sid="([^"]+)"/g)) {
+      for (const m of c.html.replace(/<pre[\s\S]*?<\/pre>/g, '').matchAll(/\sid="([^"]+)"/g)) {   // code samples may contain id="..." text: not real ids
         const id = m[1];
         if (owner.has(id) && owner.get(id) !== c.file) fail(`duplicate id "${id}" in ${owner.get(id)} and ${c.file}`);
         owner.set(id, c.file);

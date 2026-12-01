@@ -100,3 +100,6 @@ Source: `src/chapters/04-database-caching.html`. Runnable examples: `code/04-dat
 
 ## Chapter 5 (Logging and Monitoring)
 Source: `src/chapters/05-logging-monitoring.html`. Runnable examples: `code/05-logging-monitoring/` (see its README). Preview PDFs without rendered diagrams: `output/PREVIEW-Chapter-05-logging-monitoring-NO-DIAGRAMS.pdf` and `output/PREVIEW-Frontend-System-Design-Book-NO-DIAGRAMS.pdf` (Chapters 1 to 5). The real PDFs need `npm install && npm run build` on a machine with npm access.
+
+## Chapter 6 (Accessibility)
+Source: `src/chapters/06-accessibility.html`. Runnable examples: `code/06-accessibility/` (see its README). Preview PDFs without rendered diagrams: `output/PREVIEW-Chapter-06-accessibility-NO-DIAGRAMS.pdf` and `output/PREVIEW-Frontend-System-Design-Book-NO-DIAGRAMS.pdf` (Chapters 1 to 6). The real PDFs need `npm install && npm run build` on a machine with npm access.

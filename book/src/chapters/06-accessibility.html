@@ -97,19 +97,19 @@
 
 <h3 id="s6-wcag">WCAG 2.2, the four principles and the conformance levels</h3>
 <p>
-  The <strong>Web Content Accessibility Guidelines (WCAG)</strong> from the W3C are the international standard. WCAG 2.2 became a W3C Recommendation in October 2023, and is backward compatible with 2.1 and 2.0: a page that meets 2.2 meets the earlier ones, except for one removed criterion (4.1.1 Parsing). It is organised around four principles, summarised by the word <strong>POUR</strong> (<a class="figref" href="#f6-pour"></a>), under which sit about 80 testable <strong>success criteria</strong>.
+  The <strong>Web Content Accessibility Guidelines (WCAG)</strong> from the W3C are the international standard. WCAG 2.2 became a W3C Recommendation in October 2023, and is backward compatible with 2.1 and 2.0: a page that meets 2.2 meets the earlier ones, except for one removed criterion (<span class="std">4.1.1</span> Parsing). It is organised around four principles, summarised by the word <strong>POUR</strong> (<a class="figref" href="#f6-pour"></a>), under which sit about 80 testable <strong>success criteria</strong> (<a class="figref" href="#f6-pour-table"></a> gives the question each principle asks).
 </p>
 <figure class="diagram" id="f6-pour">
   <pre class="mermaid">
-flowchart LR
-  A["Accessible web content"] -->|"principle"| P["Perceivable"]
-  A -->|"principle"| O["Operable"]
-  A -->|"principle"| U["Understandable"]
-  A -->|"principle"| R["Robust"]
-  P -->|"example"| P1["Text alternatives, captions, contrast"]
-  O -->|"example"| O1["Keyboard, enough time, no seizures"]
-  U -->|"example"| U1["Readable, predictable, error help"]
-  R -->|"example"| R1["Valid names and roles for AT"]
+  flowchart LR
+    A["Accessible content"] -->|"principle"| P["Perceivable"]
+    A -->|"principle"| O["Operable"]
+    A -->|"principle"| U["Understandable"]
+    A -->|"principle"| R["Robust"]
+    P -->|"example"| P1["Alt text, contrast"]
+    O -->|"example"| O1["Keyboard, no traps"]
+    U -->|"example"| U1["Clear errors, language"]
+    R -->|"example"| R1["Valid roles and names"]
   </pre>
   <figcaption>The four WCAG principles (POUR) with an example of each</figcaption>
   <p class="credit">Concept: the four principles of accessibility from the W3C's "Understanding WCAG" and web.dev's Learn Accessibility course. Redrawn from scratch, no image copied.</p>
@@ -133,13 +133,13 @@ flowchart LR
   <table class="stack">
     <thead><tr><th>New in WCAG 2.2</th><th>Level</th><th>What it asks</th></tr></thead>
     <tbody>
-      <tr><td>2.4.11 Focus Not Obscured (Minimum)</td><td>AA</td><td>A focused element is not completely hidden behind a sticky header, banner or cookie bar</td></tr>
-      <tr><td>2.5.7 Dragging Movements</td><td>AA</td><td>Anything done by dragging also has a single-pointer alternative, such as buttons to move an item</td></tr>
-      <tr><td>2.5.8 Target Size (Minimum)</td><td>AA</td><td>Pointer targets are at least 24 by 24 CSS pixels, with exceptions for spacing and inline links</td></tr>
-      <tr><td>3.2.6 Consistent Help</td><td>A</td><td>Help links and contact options appear in the same place across pages</td></tr>
-      <tr><td>3.3.7 Redundant Entry</td><td>A</td><td>Do not ask users to type again what they already entered in the same process</td></tr>
-      <tr><td>3.3.8 Accessible Authentication (Minimum)</td><td>AA</td><td>No cognitive test to log in (such as remembering or transcribing a code) unless an alternative exists. Allow paste and password managers</td></tr>
-      <tr><td>2.4.12, 2.4.13, 3.3.9</td><td>AAA</td><td>Stricter focus visibility and appearance, and an even simpler authentication</td></tr>
+      <tr><td><span class="std">2.4.11</span> Focus Not Obscured (Minimum)</td><td>AA</td><td>A focused element is not completely hidden behind a sticky header, banner or cookie bar</td></tr>
+      <tr><td><span class="std">2.5.7</span> Dragging Movements</td><td>AA</td><td>Anything done by dragging also has a single-pointer alternative, such as buttons to move an item</td></tr>
+      <tr><td><span class="std">2.5.8</span> Target Size (Minimum)</td><td>AA</td><td>Pointer targets are at least 24 by 24 CSS pixels, with exceptions for spacing and inline links</td></tr>
+      <tr><td><span class="std">3.2.6</span> Consistent Help</td><td>A</td><td>Help links and contact options appear in the same place across pages</td></tr>
+      <tr><td><span class="std">3.3.7</span> Redundant Entry</td><td>A</td><td>Do not ask users to type again what they already entered in the same process</td></tr>
+      <tr><td><span class="std">3.3.8</span> Accessible Authentication (Minimum)</td><td>AA</td><td>No cognitive test to log in (such as remembering or transcribing a code) unless an alternative exists. Allow paste and password managers</td></tr>
+      <tr><td><span class="std">2.4.12</span>, <span class="std">2.4.13</span>, <span class="std">3.3.9</span></td><td>AAA</td><td>Stricter focus visibility and appearance, and an even simpler authentication</td></tr>
     </tbody>
   </table>
   <figcaption>The success criteria WCAG 2.2 added, with the level of each</figcaption>
@@ -183,6 +183,7 @@ flowchart LR
   <li><strong>Temporary and situational:</strong> a broken arm, sunlight on the screen, a noisy train, one hand free.</li>
 </ul>
 <p><strong>Why it matters.</strong> About one in six people lives with a significant disability (VERIFY), laws require it in many markets, and the same improvements help everyone: captions, keyboard shortcuts, contrast and clear forms.</p>
+<p><strong>How I would say it in practice.</strong> I start from the user and the situation, not the diagnosis. A person on a train with one hand free and a person who is blind both need the same thing from my page: structure, names and controls that work without a mouse. Designing for the edge makes the middle better.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Is accessibility only about screen readers? (No. Keyboard, voice, zoom, contrast, motion and cognitive load matter just as much.)</li>
@@ -203,6 +204,7 @@ flowchart LR
   <li><strong>Levels:</strong> A is the minimum, AA is what laws and most contracts require (contrast of 4.5 to 1, resize to 200%, visible focus), AAA is the strictest and is not required for whole sites.</li>
 </ul>
 <p><strong>Versions.</strong> WCAG 2.2 (2023) is backward compatible with 2.1 and adds criteria such as target size, focus not obscured, dragging alternatives and accessible authentication. I design to 2.2 AA.</p>
+<p><strong>How I use it.</strong> I treat the success criteria as test cases. Each one has a pass or fail check, a level and documented techniques, so a team can agree on what done means. The principles help me find the right criterion when I meet a new problem.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>What is a success criterion? (A testable statement with a level, such as "text contrast at least 4.5 to 1".)</li>
@@ -304,11 +306,10 @@ flowchart TB
 </p>
 <figure class="diagram" id="f6-axtree">
   <pre class="mermaid">
-flowchart LR
-  H["HTML, CSS, ARIA"] -->|"parse"| D["DOM and styles"]
-  D -->|"compute roles, names, states"| A["Accessibility tree"]
-  A -->|"platform accessibility API"| T["Screen reader, voice control, switch"]
-  T -->|"user input"| D
+  flowchart TB
+    H["HTML, CSS, ARIA"] -->|"parse"| D["DOM and styles"]
+    D -->|"compute roles, names, states"| A["Accessibility tree"]
+    A -->|"platform accessibility API"| T["Screen reader, voice control, switch"]
   </pre>
   <figcaption>From markup to assistive technology: the DOM becomes the accessibility tree, which tools read</figcaption>
   <p class="credit">Concept: the accessibility tree explained in web.dev's Learn Accessibility course and in the Chrome DevTools accessibility documentation. Redrawn from scratch, no image copied.</p>
@@ -339,7 +340,7 @@ flowchart LR
   <figcaption>The kinds of ARIA attributes, with examples</figcaption>
 </figure>
 <p>
-  The most used attributes give an element a <strong>name</strong> and a <strong>description</strong>. The browser computes the accessible name in a fixed order of preference (<a class="figref" href="#f6-name-order"></a>): <code>aria-labelledby</code> first, then <code>aria-label</code>, then the native source (a <code>&lt;label&gt;</code>, the <code>alt</code> of an image, the text inside a button), then the <code>title</code> attribute and, as a last resort for inputs, the placeholder. Prefer visible text as the name, because voice control users say what they see: if the button shows "Buy now" and its name is "Add this item to your shopping basket", saying "click Buy now" fails (WCAG 2.5.3, Label in Name).
+  The most used attributes give an element a <strong>name</strong> and a <strong>description</strong>. The browser computes the accessible name in a fixed order of preference (<a class="figref" href="#f6-name-order"></a>): <code>aria-labelledby</code> first, then <code>aria-label</code>, then the native source (a <code>&lt;label&gt;</code>, the <code>alt</code> of an image, the text inside a button), then the <code>title</code> attribute and, as a last resort for inputs, the placeholder. Prefer visible text as the name, because voice control users say what they see: if the button shows "Buy now" and its name is "Add this item to your shopping basket", saying "click Buy now" fails (WCAG <span class="std">2.5.3</span>, Label in Name).
 </p>
 <figure class="diagram" id="f6-name-order">
   <table class="stack">
@@ -417,6 +418,7 @@ flowchart LR
 </ul>
 <p><strong>Example.</strong> In my demo the div-based screen produced an accessibility tree with no landmark, heading, button or link, and one Tab stop. The semantic version of the same screen had banner, navigation, main, a heading, four links, a button, and six Tab stops.</p>
 <p><strong>How I use it.</strong> For any custom component I check that the role, name and state in the tree match my intent before I test with a screen reader.</p>
+<p><strong>Why it explains bugs.</strong> When a screen reader says something odd, the cause is almost always visible in this tree: a missing name, a wrong role, or content that CSS removed. Reading the tree turns a vague complaint into a specific fix.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Does CSS affect it? (Yes. <code>display: none</code> and <code>visibility: hidden</code> remove content from the tree.)</li>
@@ -439,6 +441,7 @@ flowchart LR
   <li><strong>Mistake: wrong role</strong>, such as <code>role="menu"</code> for site navigation.</li>
 </ul>
 <p><strong>When ARIA is needed.</strong> For widgets HTML lacks, such as tabs, tree views and comboboxes, follow the Authoring Practices pattern: roles, states and the full keyboard behaviour. Test with a screen reader.</p>
+<p><strong>A quick test.</strong> Before adding any ARIA attribute I ask three questions: is there a native element, does my code add the keyboard behaviour that goes with this role, and will I keep the state in step with the interface? If any answer is no, I do not add it.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Is no ARIA better than bad ARIA? (Yes. Surveys find more errors on pages with ARIA, mostly from misuse.)</li>
@@ -459,6 +462,7 @@ flowchart LR
 </ul>
 <p><strong>Why.</strong> Screen reader users often start by listing headings or landmarks, much as sighted users scan a page. A page without them is a wall of text. Headings also help people with cognitive disabilities and everyone using find-in-page and reader modes.</p>
 <p><strong>Test.</strong> List the headings and the landmarks with a browser extension or a screen reader. They should read like an outline.</p>
+<p><strong>In a single-page app.</strong> The landmarks live in the app shell and stay the same, while the content of <code>main</code> changes. The heading outline is rebuilt on each route, and the first heading is the one that receives focus after navigation.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Can a page have two h1 elements? (HTML allows it, but one per page is the clearest outline for assistive technology.)</li>
@@ -488,7 +492,7 @@ flowchart LR
   <figcaption>The three tabindex values and when to use each</figcaption>
 </figure>
 <p>
-  Because the order follows the DOM, <strong>write the HTML in the order you want the user to move through it</strong>, and use CSS for the look. A common bug is reordering visually with CSS (<code>order</code> in flexbox or grid, <code>position</code>, <code>flex-direction: row-reverse</code>) so that focus jumps around the screen, which fails WCAG 2.4.3 (Focus Order) and 1.3.2 (Meaningful Sequence). <a class="figref" href="#f6-taborder"></a> shows a healthy order for a typical page.
+  Because the order follows the DOM, <strong>write the HTML in the order you want the user to move through it</strong>, and use CSS for the look. A common bug is reordering visually with CSS (<code>order</code> in flexbox or grid, <code>position</code>, <code>flex-direction: row-reverse</code>) so that focus jumps around the screen, which fails WCAG <span class="std">2.4.3</span> (Focus Order) and <span class="std">1.3.2</span> (Meaningful Sequence). <a class="figref" href="#f6-taborder"></a> shows a healthy order for a typical page.
 </p>
 <figure class="diagram" id="f6-taborder">
   <pre class="mermaid">
@@ -504,7 +508,7 @@ flowchart TB
 
 <h3 id="s6-operable">Operability: every interaction, with standard keys</h3>
 <p>
-  Everything a mouse can do must be possible with the keyboard (WCAG 2.1.1). That includes things that are easy to forget: opening and closing menus, drag and drop (offer move buttons or arrow keys, as WCAG 2.2 requires an alternative to dragging), hover tooltips (they must also show on focus and be dismissable), swipe gestures and custom sliders. Users expect <strong>standard keys</strong> to behave in the standard way (<a class="figref" href="#f6-keys"></a>). Inventing your own shortcuts, or changing what a standard key does, breaks that expectation.
+  Everything a mouse can do must be possible with the keyboard (WCAG <span class="std">2.1.1</span>). That includes things that are easy to forget: opening and closing menus, drag and drop (offer move buttons or arrow keys, as WCAG 2.2 requires an alternative to dragging), hover tooltips (they must also show on focus and be dismissable), swipe gestures and custom sliders. Users expect <strong>standard keys</strong> to behave in the standard way (<a class="figref" href="#f6-keys"></a>). Inventing your own shortcuts, or changing what a standard key does, breaks that expectation.
 </p>
 <figure class="diagram" id="f6-keys">
   <table class="stack">
@@ -523,7 +527,7 @@ flowchart TB
   <figcaption>Standard keyboard keys and the meaning users expect</figcaption>
 </figure>
 <p>
-  The rules of thumb: <strong>Tab moves between widgets, arrows move inside a widget</strong>, so a tab list, a menu or a radio group is one Tab stop and many arrow-key positions. <strong>Escape always backs out.</strong> And custom shortcuts that use a single letter key must be able to be turned off or remapped (WCAG 2.1.4), since they collide with voice dictation. The keyboard interaction patterns table at the end of the chapter lists the keys for each common widget.
+  The rules of thumb: <strong>Tab moves between widgets, arrows move inside a widget</strong>, so a tab list, a menu or a radio group is one Tab stop and many arrow-key positions. <strong>Escape always backs out.</strong> And custom shortcuts that use a single letter key must be able to be turned off or remapped (WCAG <span class="std">2.1.4</span>), since they collide with voice dictation. The keyboard interaction patterns table at the end of the chapter lists the keys for each common widget.
 </p>
 
 <h3 id="s6-skip-trap">Skip links and keyboard traps</h3>
@@ -531,7 +535,7 @@ flowchart TB
   A <strong>skip link</strong> is the first link on the page, usually hidden until it receives focus, that jumps to the main content (<code>&lt;a href="#main"&gt;Skip to main content&lt;/a&gt;</code>). Without it, a keyboard user must tab through the whole header and navigation on every page. The target needs <code>tabindex="-1"</code> so that focus moves with the scroll in all browsers. The script shows it: with eight menu links in the navigation, the first Tab landed on the skip link, and after Enter the next Tab landed on the first control of the main content, skipping all eight.
 </p>
 <p>
-  A <strong>keyboard trap</strong> is the opposite problem: focus enters a widget and cannot leave (WCAG 2.1.2). It is usually caused by a handler that calls <code>preventDefault()</code> on Tab, an embedded plugin or iframe, or a custom editor. The test is simple: Tab into every widget and Tab out again. In the script, a div whose key handler swallowed Tab kept focus on the same element for five presses, which is exactly the failure to look for. A <em>modal dialog</em> that keeps focus inside <strong>on purpose</strong> is not a trap, as long as Escape and a close button get the user out (see <a class="secref" href="#s6-modal"></a>).
+  <a class="figref" href="#f6-skip-trap"></a> sums up both. A <strong>keyboard trap</strong> is the opposite problem: focus enters a widget and cannot leave (WCAG <span class="std">2.1.2</span>). It is usually caused by a handler that calls <code>preventDefault()</code> on Tab, an embedded plugin or iframe, or a custom editor. The test is simple: Tab into every widget and Tab out again. In the script, a div whose key handler swallowed Tab kept focus on the same element for five presses, which is exactly the failure to look for. A <em>modal dialog</em> that keeps focus inside <strong>on purpose</strong> is not a trap, as long as Escape and a close button get the user out (see <a class="secref" href="#s6-modal"></a>).
 </p>
 <figure class="diagram" id="f6-skip-trap">
   <table class="stack">
@@ -575,7 +579,7 @@ flowchart TB
 
 <h3 id="s6-focus-style">Visible focus styles</h3>
 <p>
-  Keyboard users need to see where focus is (WCAG 2.4.7, and in 2.2 the focus must not be hidden behind a sticky header, 2.4.11). The most common failure is a reset such as <code>*:focus { outline: none }</code> that removes the browser's focus ring and puts nothing in its place. The modern answer is <strong><code>:focus-visible</code></strong>, which matches focus <em>only when the browser thinks the user needs to see it</em> (keyboard, not a mouse click on a button), so you can have a strong ring without showing it on every click.
+  Keyboard users need to see where focus is (WCAG <span class="std">2.4.7</span>, and in 2.2 the focus must not be hidden behind a sticky header, <span class="std">2.4.11</span>). The most common failure is a reset such as <code>*:focus { outline: none }</code> that removes the browser's focus ring and puts nothing in its place. <a class="figref" href="#f6-focus-style"></a> lists the rules for a good indicator. The modern answer is <strong><code>:focus-visible</code></strong>, which matches focus <em>only when the browser thinks the user needs to see it</em> (keyboard, not a mouse click on a button), so you can have a strong ring without showing it on every click.
 </p>
 <pre><code class="language-html">&lt;style&gt;
   /* Never remove the outline without a replacement. */
@@ -594,7 +598,7 @@ flowchart TB
   <table class="stack">
     <thead><tr><th>Rule</th><th>Why</th></tr></thead>
     <tbody>
-      <tr><td>Contrast of at least 3 to 1 for the indicator against adjacent colours</td><td>Low-vision users must be able to find it (WCAG 1.4.11, and 2.4.13 at AAA asks for a larger area)</td></tr>
+      <tr><td>Contrast of at least 3 to 1 for the indicator against adjacent colours</td><td>Low-vision users must be able to find it (WCAG <span class="std">1.4.11</span>, and <span class="std">2.4.13</span> at AAA asks for a larger area)</td></tr>
       <tr><td>Use <code>outline</code>, not only <code>box-shadow</code> or a border colour change</td><td>An outline survives forced-colors modes and does not shift the layout</td></tr>
       <tr><td>Do not hide it under sticky headers or banners</td><td>WCAG 2.2 Focus Not Obscured. Use <code>scroll-margin</code> or <code>scroll-padding</code></td></tr>
       <tr><td>Style the same on all interactive elements</td><td>Predictability. Custom controls too, such as the tab, the list option, the card link</td></tr>
@@ -615,7 +619,8 @@ flowchart TB
   <li><strong>Positive:</strong> jumps ahead of everything with <code>0</code> in numeric order. It is unmaintainable, and any new element ends up in the wrong place. Fix the DOM order instead.</li>
   <li><strong>Default:</strong> links, buttons and form controls are already focusable, so adding <code>tabindex="0"</code> to them is redundant.</li>
 </ul>
-<p><strong>Related rule.</strong> The Tab order follows the DOM, so write HTML in reading order. Reordering with CSS makes focus jump visually (WCAG 2.4.3).</p>
+<p><strong>Related rule.</strong> The Tab order follows the DOM, so write HTML in reading order. Reordering with CSS makes focus jump visually (WCAG <span class="std">2.4.3</span>).</p>
+<p><strong>Where I see it go wrong.</strong> Developers add <code>tabindex="0"</code> to every card and heading, hoping to help, and then keyboard users must press Tab dozens of times. Only things a person can act on belong in the Tab order.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Why put tabindex -1 on a heading? (So that script can focus it after navigation, without adding a Tab stop.)</li>
@@ -656,6 +661,7 @@ flowchart TB
   <li><strong>Not obscured:</strong> sticky headers must not cover the focused element, so use <code>scroll-margin</code>.</li>
 </ul>
 <p><strong>Why it matters.</strong> Without a visible indicator, a keyboard user does not know where they are, and without a skip link, every page costs dozens of keystrokes.</p>
+<p><strong>Where traps hide.</strong> Third-party embeds such as maps, video players, chat widgets and rich text editors are the usual source. I Tab into each one during review and make sure I can leave again, and I note the exit key in the documentation.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Why :focus-visible rather than :focus? (It shows the ring for keyboard use and often not for mouse clicks, so designers stop removing it.)</li>
@@ -716,7 +722,7 @@ flowchart TB
 
 <h3 id="s6-alt">Alternative text for images</h3>
 <p>
-  Every image needs a <strong>decision</strong>, not a default. The question is what the image <em>does</em> in context. <a class="figref" href="#f6-alt-flow"></a> turns it into a sequence. A screen reader reads the <code>alt</code> text in place of the image. If there is no <code>alt</code> attribute at all, many screen readers read the file name (<code>IMG_2041.jpg</code>), which is noise. If <code>alt=""</code> (empty, but present), the image is skipped: that is the right answer for decoration.
+  <a class="figref" href="#f6-alt-table"></a> gives poor and good examples. Every image needs a <strong>decision</strong>, not a default. The question is what the image <em>does</em> in context. <a class="figref" href="#f6-alt-flow"></a> turns it into a sequence. A screen reader reads the <code>alt</code> text in place of the image. If there is no <code>alt</code> attribute at all, many screen readers read the file name (<code>IMG_2041.jpg</code>), which is noise. If <code>alt=""</code> (empty, but present), the image is skipped: that is the right answer for decoration.
 </p>
 <figure class="diagram" id="f6-alt-flow">
   <pre class="mermaid">
@@ -763,7 +769,7 @@ flowchart TB
       <tr><td>Link text without context</td><td><code>&lt;a href&gt;Read more&lt;/a&gt;</code></td><td><code>&lt;a href&gt;Read more&lt;span class="visually-hidden"&gt; about the summer sale&lt;/span&gt;&lt;/a&gt;</code>, or use <code>aria-label</code> that starts with the visible text</td></tr>
       <tr><td>Several links with the same name and different targets</td><td>Three "Download" links</td><td>"Download annual report (PDF)", "Download price list (PDF)"</td></tr>
       <tr><td>Image link with empty alt</td><td><code>&lt;a href&gt;&lt;img src alt=""&gt;&lt;/a&gt;</code></td><td>Put the destination in the alt: <code>alt="Shop, home page"</code></td></tr>
-      <tr><td>Visible text and name differ</td><td>Shows "Search", name is "Find products"</td><td>Make the name start with the visible text (WCAG 2.5.3)</td></tr>
+      <tr><td>Visible text and name differ</td><td>Shows "Search", name is "Find products"</td><td>Make the name start with the visible text (WCAG <span class="std">2.5.3</span>)</td></tr>
       <tr><td>Link that opens a new window or a file</td><td>No warning</td><td>Say so in the name or in text: "(opens in a new tab)", "(PDF, 2 MB)"</td></tr>
     </tbody>
   </table>
@@ -775,10 +781,10 @@ flowchart TB
 
 <h3 id="s6-forms">Accessible forms</h3>
 <p>
-  Forms are where accessibility failures cost users the most, because they block sign-ups, payments and applications. The rules are simple and widely broken. Every field needs a <strong>programmatic label</strong>: a <code>&lt;label for&gt;</code> tied to the input's <code>id</code> (clicking the label then also focuses the field, a bigger target). A <strong>placeholder is not a label</strong>: it disappears when you type, is usually low contrast, is not reliably announced, and it puts the instruction where you can no longer see it. <strong>Instructions and hints</strong> go in text linked with <code>aria-describedby</code>. <strong>Required</strong> fields use the <code>required</code> attribute (or <code>aria-required</code>) as well as a visible mark. Groups of related controls (radio buttons, checkboxes) go inside a <strong><code>&lt;fieldset&gt;</code> with a <code>&lt;legend&gt;</code></strong>, which is read before each option.
+  Forms are where accessibility failures cost users the most, because they block sign-ups, payments and applications. The rules are simple and widely broken. Every field needs a <strong>programmatic label</strong>: a <code>&lt;label for&gt;</code> tied to the input's <code>id</code> (clicking the label then also focuses the field, a bigger target). A <strong>placeholder is not a label</strong>: it disappears when you type, is usually low contrast, is not reliably announced, and it puts the instruction where you can no longer see it. <strong>Instructions and hints</strong> go in text linked with <code>aria-describedby</code>. <strong>Required</strong> fields use the <code>required</code> attribute (or <code>aria-required</code>) as well as a visible mark. Groups of related controls (radio buttons, checkboxes) go inside a <strong><code>&lt;fieldset&gt;</code> with a <code>&lt;legend&gt;</code></strong>, which is read before each option (<a class="figref" href="#f6-forms"></a> sums up the rules).
 </p>
 <p>
-  <strong>Errors</strong> need four things: be shown in text, not only by colour or an icon; say what is wrong and how to fix it ("Email must include an @ sign", not "Invalid input"); be <strong>tied to the field</strong> (<code>aria-describedby</code> and <code>aria-invalid="true"</code>); and be <strong>announced</strong>. The usual pattern for a form with several errors is an <strong>error summary</strong> at the top, moved to focus when submission fails (<code>tabindex="-1"</code>), with a link to each field, while each field also has its own message. Also use the right <code>type</code> and <code>autocomplete</code> values, so that browsers and password managers can fill the field (WCAG 1.3.5 and 3.3.8), and never block paste.
+  <strong>Errors</strong> need four things: be shown in text, not only by colour or an icon; say what is wrong and how to fix it ("Email must include an @ sign", not "Invalid input"); be <strong>tied to the field</strong> (<code>aria-describedby</code> and <code>aria-invalid="true"</code>); and be <strong>announced</strong>. The usual pattern for a form with several errors is an <strong>error summary</strong> at the top, moved to focus when submission fails (<code>tabindex="-1"</code>), with a link to each field, while each field also has its own message. Also use the right <code>type</code> and <code>autocomplete</code> values, so that browsers and password managers can fill the field (WCAG <span class="std">1.3.5</span> and <span class="std">3.3.8</span>), and never block paste.
 </p>
 <figure class="diagram" id="f6-forms">
   <table class="stack">
@@ -802,7 +808,7 @@ flowchart TB
 
 <h3 id="s6-tables">Accessible tables</h3>
 <p>
-  Use a <code>&lt;table&gt;</code> for tabular data, and <strong>not</strong> for layout. Screen readers navigate tables by cell, and for each cell they read the <strong>row and column headers</strong> so that the user knows what the number means: "Price, Trail Shoe: 89". That works only if the headers are real <code>&lt;th&gt;</code> elements, with <code>scope="col"</code> or <code>scope="row"</code> (or <code>id</code> and <code>headers</code> for complex tables), and the table has a <strong>caption</strong> (<code>&lt;caption&gt;</code>) as its name. Avoid merged cells where you can, because they make the header relationships hard to express. For sorting, put a <code>&lt;button&gt;</code> inside the header cell and set <code>aria-sort="ascending"</code> on the <code>th</code>. For very wide tables, make the container scrollable with <code>tabindex="0"</code>, a label and a role, so that keyboard users can scroll it.
+  Use a <code>&lt;table&gt;</code> for tabular data, and <strong>not</strong> for layout. Screen readers navigate tables by cell, and for each cell they read the <strong>row and column headers</strong> so that the user knows what the number means: "Price, Trail Shoe: 89". That works only if the headers are real <code>&lt;th&gt;</code> elements, with <code>scope="col"</code> or <code>scope="row"</code> (or <code>id</code> and <code>headers</code> for complex tables), and the table has a <strong>caption</strong> (<code>&lt;caption&gt;</code>) as its name. Avoid merged cells where you can, because they make the header relationships hard to express. For sorting, put a <code>&lt;button&gt;</code> inside the header cell and set <code>aria-sort="ascending"</code> on the <code>th</code>. <a class="figref" href="#f6-tables"></a> shows how a screen reader uses each part. For very wide tables, make the container scrollable with <code>tabindex="0"</code>, a label and a role, so that keyboard users can scroll it.
 </p>
 <pre><code class="language-html">&lt;table&gt;
   &lt;caption&gt;Orders this month&lt;/caption&gt;
@@ -900,6 +906,7 @@ flowchart TB
   <li><strong>Common tools:</strong> NVDA and JAWS on Windows, VoiceOver on Apple devices, TalkBack on Android.</li>
 </ul>
 <p><strong>Effect on code.</strong> Use semantic elements so that roles are right, give every control a name, keep state attributes true, and structure the page with landmarks and headings. Test in a realistic pairing, since NVDA with Firefox, JAWS with Chrome and VoiceOver with Safari can differ.</p>
+<p><strong>A habit that helps.</strong> I try my own page with the screen on and the sound on for five minutes before any release. Problems that are invisible to the eye, such as a silent button or a heading in the wrong order, become obvious when you only hear the page.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Does a screen reader read the visual page? (No. It reads the accessibility tree, which is why pictures need text and layout tricks do not matter.)</li>
@@ -920,6 +927,7 @@ flowchart TB
   <li><strong>Avoid noise:</strong> announcing too much is as bad as announcing nothing, and moving focus to a message that is also announced makes it read twice.</li>
 </ul>
 <p><strong>Testing.</strong> In my test, both regions existed before the first call, repeating a message produced two changes, and the assertive region took the error. Playwright cannot hear speech, so I confirm with NVDA or VoiceOver.</p>
+<p><strong>Common bug.</strong> A toast library that creates a new element with the message each time often fails, because the region did not exist before the text. The fix is one permanent region at the root that the library writes into.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>When use role="alert"? (For errors and warnings that need immediate attention. It is an assertive, atomic live region.)</li>
@@ -1044,7 +1052,7 @@ flowchart TB
       <tr><td>Search results update as you type</td><td>No</td><td>Yes: "12 results" in a polite region</td><td>Debounce the announcement</td></tr>
       <tr><td>Content is deleted (list item removed)</td><td>Yes, to the next item or the list heading</td><td>Optional: "Item deleted"</td><td>Never leave focus on a removed element: it falls back to the top of the page</td></tr>
       <tr><td>A loading state starts or ends</td><td>No</td><td>Yes: "Loading..." and "Loaded" once, or <code>aria-busy</code></td><td>A spinner with no text means nothing to a screen reader</td></tr>
-      <tr><td>Session about to expire</td><td>No</td><td>Assertive, and offer more time</td><td>WCAG 2.2.1 requires a way to extend time limits</td></tr>
+      <tr><td>Session about to expire</td><td>No</td><td>Assertive, and offer more time</td><td>WCAG <span class="std">2.2.1</span> requires a way to extend time limits</td></tr>
     </tbody>
   </table>
   <figcaption>What to do with focus and announcements for common dynamic changes</figcaption>
@@ -1055,7 +1063,7 @@ flowchart TB
 
 <h3 id="s6-order">Focus order must match the visual order</h3>
 <p>
-  WCAG 2.4.3 requires a focus order that keeps meaning and operability, and 1.3.2 requires the reading sequence to be correct. In practice: the order of the DOM must equal the visual order. CSS makes it easy to break this. <code>flex-direction: row-reverse</code>, <code>order</code>, grid placement, absolute positioning and <code>float</code> can show the page in one order while the keyboard and screen reader use another. <a class="figref" href="#f6-order"></a> lists the causes and the fixes.
+  WCAG <span class="std">2.4.3</span> requires a focus order that keeps meaning and operability, and <span class="std">1.3.2</span> requires the reading sequence to be correct. In practice: the order of the DOM must equal the visual order. CSS makes it easy to break this. <code>flex-direction: row-reverse</code>, <code>order</code>, grid placement, absolute positioning and <code>float</code> can show the page in one order while the keyboard and screen reader use another. <a class="figref" href="#f6-order"></a> lists the causes and the fixes.
 </p>
 <figure class="diagram" id="f6-order">
   <table class="stack">
@@ -1177,6 +1185,7 @@ flowchart TB
   <li><strong>Loading:</strong> announce "Loading" and "Loaded" once, or use <code>aria-busy</code>.</li>
 </ul>
 <p><strong>Principle.</strong> Focus order must match visual order, so I keep the DOM in reading order and avoid CSS reordering.</p>
+<p><strong>Sequence for a failed form.</strong> Validate on submit, build the summary, set focus on it, and keep the field messages in place. Then the user hears the number of problems first, and can jump to each field from the links.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Toast messages: any concerns? (They disappear. Use a polite live region, give enough time, and keep important information available elsewhere.)</li>
@@ -1196,6 +1205,7 @@ flowchart TB
   <li><strong>Lazy images:</strong> keep <code>alt</code> in the markup, with fixed dimensions to avoid layout shift.</li>
 </ul>
 <p><strong>Framework pitfalls.</strong> In React, unstable keys remount list items and lose focus. In Angular, <code>*ngFor</code> without <code>trackBy</code> recreates elements and loses focus. Both need route-change focus code, and portals can put a dialog far from its opener in the DOM.</p>
+<p><strong>My recommendation.</strong> Unless the product strongly needs endless scrolling, I choose pagination or a load-more button. It is simpler to build, easier to test, and gives every user a clear sense of position and a way to reach the footer.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Does virtualisation hurt accessibility? (It can, because items outside the window are absent. Expose set size and position, and make arrow keys scroll.)</li>
@@ -1216,14 +1226,14 @@ flowchart TB
   <table class="stack">
     <thead><tr><th>Content</th><th>AA</th><th>AAA</th><th>Success criterion</th></tr></thead>
     <tbody>
-      <tr><td>Normal text (under 18 pt, or under 14 pt bold)</td><td>4.5 to 1</td><td>7 to 1</td><td>1.4.3 and 1.4.6</td></tr>
-      <tr><td>Large text (18 pt or more, or 14 pt bold or more)</td><td>3 to 1</td><td>4.5 to 1</td><td>1.4.3 and 1.4.6</td></tr>
-      <tr><td>User interface components and graphics (borders of inputs, icons, focus rings, chart lines)</td><td>3 to 1 against adjacent colours</td><td>No AAA</td><td>1.4.11</td></tr>
+      <tr><td>Normal text (under 18 pt, or under 14 pt bold)</td><td>4.5 to 1</td><td>7 to 1</td><td><span class="std">1.4.3</span> and <span class="std">1.4.6</span></td></tr>
+      <tr><td>Large text (18 pt or more, or 14 pt bold or more)</td><td>3 to 1</td><td>4.5 to 1</td><td><span class="std">1.4.3</span> and <span class="std">1.4.6</span></td></tr>
+      <tr><td>User interface components and graphics (borders of inputs, icons, focus rings, chart lines)</td><td>3 to 1 against adjacent colours</td><td>No AAA</td><td><span class="std">1.4.11</span></td></tr>
       <tr><td>Disabled controls and logos</td><td>No requirement</td><td>No requirement</td><td>Exempt, though still worth keeping readable</td></tr>
     </tbody>
   </table>
   <figcaption>WCAG contrast thresholds by type of content</figcaption>
-  <p class="credit">Concept: the contrast minimums in the W3C's "Understanding WCAG" documents 1.4.3 and 1.4.11, and WebAIM's contrast guide. Redrawn from scratch as a new table, nothing copied.</p>
+  <p class="credit">Concept: the contrast minimums in the W3C's "Understanding WCAG" documents <span class="std">1.4.3</span> and <span class="std">1.4.11</span>, and WebAIM's contrast guide. Redrawn from scratch as a new table, nothing copied.</p>
 </figure>
 <p>
   The script computes the ratio for ten colour pairs, checks them against each threshold and suggests a fix. <a class="figref" href="#f6-contrast-examples"></a> shows the results with a sample of each. The surprising ones: a light grey placeholder (#999 on white) has a ratio of only 2.85 and fails everything, the popular #777 grey fails by a hair (4.48), white text on a bright orange fails badly (2.16), and a pale input border (#ccc on white, 1.61) fails the 3 to 1 rule for user interface parts, so many "clean" designs fail twice, once in text and once in borders. The suggested fix darkens one colour a little until it passes, keeping the hue, which is usually enough for a designer to approve.
@@ -1249,7 +1259,7 @@ flowchart TB
 
 <h3 id="s6-color-alone">Not relying on colour alone</h3>
 <p>
-  About 8% of men and 0.5% of women have some form of colour vision deficiency (VERIFY), and colour is also lost in bright light, on poor screens and in greyscale printing. WCAG 1.4.1 says that colour must not be the <strong>only</strong> way to convey information, indicate an action, or distinguish an element. Add a second signal: text, an icon, a pattern, an underline, a shape or position. This applies to errors (red text only), required fields (a red asterisk only), links inside text (blue with no underline), charts (series told apart by colour only), status badges and form validation states.
+  About 8% of men and 0.5% of women have some form of colour vision deficiency (VERIFY), and colour is also lost in bright light, on poor screens and in greyscale printing. WCAG <span class="std">1.4.1</span> says that colour must not be the <strong>only</strong> way to convey information, indicate an action, or distinguish an element. Add a second signal: text, an icon, a pattern, an underline, a shape or position (<a class="figref" href="#f6-color-alone"></a> gives fixes for the common cases). This applies to errors (red text only), required fields (a red asterisk only), links inside text (blue with no underline), charts (series told apart by colour only), status badges and form validation states.
 </p>
 <figure class="diagram" id="f6-color-alone">
   <table class="stack">
@@ -1271,10 +1281,10 @@ flowchart TB
 
 <h3 id="s6-zoom">Text resizing, zoom, reflow and target size</h3>
 <p>
-  Users with low vision zoom in, increase the default font size, or use a magnifier. WCAG asks for three things. <strong>Resize text</strong> up to 200% without loss of content or function (1.4.4). <strong>Reflow</strong> (1.4.10): at 400% zoom on a 1280 pixel window, which is 320 CSS pixels wide, content must fit without scrolling in two dimensions, except for things like maps, tables and data that need both. <strong>Text spacing</strong> (1.4.12): the page must still work if the user raises line height to 1.5, paragraph spacing to 2 times the font size, letter spacing to 0.12 times and word spacing to 0.16 times. And <strong>target size</strong> (2.5.8 in WCAG 2.2): pointer targets at least 24 by 24 CSS pixels, and many guidelines recommend 44 by 44 for touch.
+  Users with low vision zoom in, increase the default font size, or use a magnifier. WCAG asks for three things. <strong>Resize text</strong> up to 200% without loss of content or function (<span class="std">1.4.4</span>). <strong>Reflow</strong> (<span class="std">1.4.10</span>): at 400% zoom on a 1280 pixel window, which is 320 CSS pixels wide, content must fit without scrolling in two dimensions, except for things like maps, tables and data that need both. <strong>Text spacing</strong> (<span class="std">1.4.12</span>): the page must still work if the user raises line height to 1.5, paragraph spacing to 2 times the font size, letter spacing to 0.12 times and word spacing to 0.16 times. And <strong>target size</strong> (<span class="std">2.5.8</span> in WCAG 2.2): pointer targets at least 24 by 24 CSS pixels, and many guidelines recommend 44 by 44 for touch.
 </p>
 <p>
-  The script tests two layouts at 320 pixels wide (equal to 400% zoom). The rigid one, with fixed pixel widths and heights, needed <strong>sideways scrolling</strong>, <strong>cut off its text</strong> when the font was enlarged to 200%, and had <strong>two buttons smaller than 24 by 24</strong>. The fluid one, with <code>max-width</code>, wrapping flexbox, relative units and minimum sizes, passed all three. The causes of the failures are always the same.
+  The script tests two layouts at 320 pixels wide (equal to 400% zoom). The rigid one, with fixed pixel widths and heights, needed <strong>sideways scrolling</strong>, <strong>cut off its text</strong> when the font was enlarged to 200%, and had <strong>two buttons smaller than 24 by 24</strong>. The fluid one, with <code>max-width</code>, wrapping flexbox, relative units and minimum sizes, passed all three. The causes of the failures are always the same (<a class="figref" href="#f6-zoom"></a>).
 </p>
 <figure class="diagram" id="f6-zoom">
   <table class="stack">
@@ -1285,7 +1295,7 @@ flowchart TB
       <tr><td>Font sizes in pixels, <code>user-scalable=no</code> or <code>maximum-scale=1</code> in the viewport tag</td><td><code>rem</code> and <code>em</code>. Never block pinch zoom</td></tr>
       <tr><td>Text in images</td><td>Real text styled with CSS</td></tr>
       <tr><td>Truncation (<code>overflow: hidden</code>, ellipsis) with no other way to read it</td><td>Wrapping, or a way to expand it</td></tr>
-      <tr><td>Fixed or sticky elements that cover half the screen when zoomed</td><td>Make them static at narrow widths, and ensure focused elements are not hidden (WCAG 2.4.11)</td></tr>
+      <tr><td>Fixed or sticky elements that cover half the screen when zoomed</td><td>Make them static at narrow widths, and ensure focused elements are not hidden (WCAG <span class="std">2.4.11</span>)</td></tr>
       <tr><td>Tiny close buttons and links packed together</td><td>At least 24 by 24 CSS pixels, with spacing, 44 by 44 for primary touch targets</td></tr>
     </tbody>
   </table>
@@ -1298,7 +1308,7 @@ flowchart TB
 
 <h3 id="s6-motion">Motion, animation and reduced motion</h3>
 <p>
-  Large or fast motion can cause nausea, dizziness and headaches for people with vestibular disorders, and flashing can trigger seizures. Autoplay motion also distracts people with attention difficulties. The rules: <strong>nothing flashes more than three times in one second</strong> (WCAG 2.3.1, a level A criterion because the harm is physical). <strong>Moving, blinking or auto-updating content that lasts more than five seconds can be paused, stopped or hidden</strong> (2.2.2). <strong>Motion triggered by interaction can be disabled</strong> (2.3.3, AAA). The platform gives users a setting for this, exposed to CSS as <code>prefers-reduced-motion</code>.
+  Large or fast motion can cause nausea, dizziness and headaches for people with vestibular disorders, and flashing can trigger seizures. Autoplay motion also distracts people with attention difficulties. The rules: <strong>nothing flashes more than three times in one second</strong> (WCAG <span class="std">2.3.1</span>, a level A criterion because the harm is physical). <strong>Moving, blinking or auto-updating content that lasts more than five seconds can be paused, stopped or hidden</strong> (<span class="std">2.2.2</span>). <strong>Motion triggered by interaction can be disabled</strong> (<span class="std">2.3.3</span>, AAA). The platform gives users a setting for this, exposed to CSS as <code>prefers-reduced-motion</code>. <a class="figref" href="#f6-motion"></a> lists the types of motion and what to do about each.
 </p>
 <pre><code class="language-html">&lt;style&gt;
   .hero { animation: float 6s ease-in-out infinite; }
@@ -1330,7 +1340,7 @@ flowchart TB
 
 <h3 id="s6-schemes">Colour schemes, dark mode and contrast preferences</h3>
 <p>
-  Operating systems let people choose how they want pages to look, and CSS media features read those choices: <code>prefers-color-scheme</code> (light or dark), <code>prefers-contrast</code> (more or less), <code>prefers-reduced-motion</code> and <code>forced-colors</code> (Windows High Contrast, where the system replaces your colours with a small palette). Respecting them is accessibility, not decoration: some people with light sensitivity need dark mode, some with low vision need more contrast, and forced colours users rely on your markup using real borders and system colour keywords. The script switches each setting on and reads the result of one page.
+  Operating systems let people choose how they want pages to look, and CSS media features read those choices: <code>prefers-color-scheme</code> (light or dark), <code>prefers-contrast</code> (more or less), <code>prefers-reduced-motion</code> and <code>forced-colors</code> (Windows High Contrast, where the system replaces your colours with a small palette). Respecting them is accessibility, not decoration: some people with light sensitivity need dark mode, some with low vision need more contrast, and forced colours users rely on your markup using real borders and system colour keywords. The script switches each setting on and reads the result of one page (<a class="figref" href="#f6-schemes"></a>).
 </p>
 <figure class="diagram" id="f6-schemes">
   <table class="stack">
@@ -1353,7 +1363,7 @@ flowchart TB
 
 <h3 id="s6-type">Readable fonts, spacing and layout</h3>
 <p>
-  Readability is part of accessibility, and especially important for people with dyslexia, low vision and cognitive differences. There is no single rule, but a set of practices with good evidence (<a class="figref" href="#f6-type"></a>). WCAG sets the floor, in 1.4.12 (text spacing must be adjustable without breaking) and 1.4.8 (AAA, which suggests widths and spacing). The rest is design care.
+  Readability is part of accessibility, and especially important for people with dyslexia, low vision and cognitive differences. There is no single rule, but a set of practices with good evidence (<a class="figref" href="#f6-type"></a>). WCAG sets the floor, in <span class="std">1.4.12</span> (text spacing must be adjustable without breaking) and <span class="std">1.4.8</span> (AAA, which suggests widths and spacing). The rest is design care.
 </p>
 <figure class="diagram" id="f6-type">
   <table class="stack">
@@ -1367,7 +1377,7 @@ flowchart TB
       <tr><td>Typeface</td><td>A clear sans-serif or a well-hinted serif with distinct letter shapes. Avoid decorative fonts for body text, long italic or all-capitals text</td></tr>
       <tr><td>Language</td><td>Plain words, short sentences, define abbreviations on first use. Set <code>lang</code>, and <code>lang</code> on foreign phrases</td></tr>
       <tr><td>Targets and spacing</td><td>Buttons and links at least 24 by 24 CSS pixels, with space between them, 44 by 44 for touch</td></tr>
-      <tr><td>Consistency</td><td>Same navigation, same place for help, same labels for the same things (WCAG 3.2.3, 3.2.4, 3.2.6)</td></tr>
+      <tr><td>Consistency</td><td>Same navigation, same place for help, same labels for the same things (WCAG <span class="std">3.2.3</span>, <span class="std">3.2.4</span>, <span class="std">3.2.6</span>)</td></tr>
     </tbody>
   </table>
   <figcaption>Readable type and layout practices</figcaption>
@@ -1389,6 +1399,7 @@ flowchart TB
   <li><strong>Enforcing:</strong> design tokens with pairs checked once, in light and dark themes, plus automated checks in CI.</li>
 </ul>
 <p><strong>Limits.</strong> The ratio ignores weight and size within a class, and text on images must pass at its worst point.</p>
+<p><strong>Process.</strong> Designers pick colours from the token set, so contrast is checked once per pair and not once per screen. A failing pair cannot enter the library, and any custom colour needs an explicit review.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>What about disabled buttons? (Exempt from the rule, but readable ones are kinder.)</li>
@@ -1402,14 +1413,15 @@ flowchart TB
 <div class="answer">
 <p><strong>Short answer.</strong> Use fluid, relative layout so that content reflows, and give every piece of information a second signal besides colour.</p>
 <ul>
-  <li><strong>Reflow (1.4.10):</strong> at 320 CSS pixels wide (400% zoom) there must be no two-dimensional scrolling. Use <code>max-width</code>, wrapping flexbox or grid, and relative units.</li>
-  <li><strong>Resize text (1.4.4):</strong> up to 200% with no loss. Avoid fixed heights, use <code>min-height</code>, and never block pinch zoom.</li>
-  <li><strong>Text spacing (1.4.12):</strong> the page must survive larger line, letter and paragraph spacing.</li>
-  <li><strong>Target size (2.5.8):</strong> at least 24 by 24 CSS pixels.</li>
-  <li><strong>Colour alone (1.4.1):</strong> pair colour with text, an icon, an underline or a pattern, for errors, required fields, links, charts and status.</li>
+  <li><strong>Reflow (<span class="std">1.4.10</span>):</strong> at 320 CSS pixels wide (400% zoom) there must be no two-dimensional scrolling. Use <code>max-width</code>, wrapping flexbox or grid, and relative units.</li>
+  <li><strong>Resize text (<span class="std">1.4.4</span>):</strong> up to 200% with no loss. Avoid fixed heights, use <code>min-height</code>, and never block pinch zoom.</li>
+  <li><strong>Text spacing (<span class="std">1.4.12</span>):</strong> the page must survive larger line, letter and paragraph spacing.</li>
+  <li><strong>Target size (<span class="std">2.5.8</span>):</strong> at least 24 by 24 CSS pixels.</li>
+  <li><strong>Colour alone (<span class="std">1.4.1</span>):</strong> pair colour with text, an icon, an underline or a pattern, for errors, required fields, links, charts and status.</li>
 </ul>
 <p><strong>Evidence.</strong> In my test the fixed-width layout needed sideways scrolling at 320 pixels, cut off its text at 200%, and had two tiny buttons. The fluid one passed all three.</p>
 <p><strong>Testing.</strong> Zoom to 400%, enlarge the default font, apply the text spacing bookmarklet, and view in greyscale.</p>
+<p><strong>Habit.</strong> I design and build with the browser zoomed to 200% and the window narrow from the start. Problems found while building cost minutes, and problems found in an audit cost a redesign.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>What is exempt from reflow? (Content that needs two dimensions, such as maps, data tables and some diagrams.)</li>
@@ -1430,6 +1442,7 @@ flowchart TB
   <li><strong>Also:</strong> <code>color-scheme: light dark</code> so form controls follow, and flashing never above three times a second.</li>
 </ul>
 <p><strong>Evidence.</strong> In my test, switching reduced motion stopped the animation and set transitions to 0, dark mode swapped the palette, more contrast moved grey text to pure black, and forced colors applied the system palette.</p>
+<p><strong>Design token.</strong> I define motion durations and distances as tokens with a reduced value, so one media query changes every animation. A team should not have to remember the rule in each component.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Is reduced motion "no motion"? (No. It means less, so keep subtle functional feedback.)</li>
@@ -1465,16 +1478,16 @@ flowchart TB
 
 <h3 id="s6-dev-time">Tools for developers: linting, unit tests, end-to-end tests and Storybook</h3>
 <p>
-  The cheapest place to catch a problem is where it is written. <a class="figref" href="#f6-pipeline"></a> shows the layers, from the editor to the release. Each layer sees different things: a <strong>linter</strong> reads source code and cannot know what a component renders at run time. A <strong>unit test</strong> with axe runs on rendered markup, but a simulated DOM has no layout, so colour contrast and visibility rules cannot work there. An <strong>end-to-end test</strong> in a real browser can check contrast and keyboard flow. <strong>Storybook</strong> shows each component in each state, which is where accessibility bugs hide (error, empty, long text, disabled).
+  The cheapest place to catch a problem is where it is written. <a class="figref" href="#f6-pipeline"></a> shows the layers, from the editor to the release. Each layer sees different things: a <strong>linter</strong> reads source code and cannot know what a component renders at run time. A <strong>unit test</strong> with axe runs on rendered markup, but a simulated DOM has no layout, so colour contrast and visibility rules cannot work there. An <strong>end-to-end test</strong> in a real browser can check contrast and keyboard flow. <strong>Storybook</strong> shows each component in each state (<a class="figref" href="#f6-dev-tools"></a> lists what each layer catches and misses), which is where accessibility bugs hide (error, empty, long text, disabled).
 </p>
 <figure class="diagram" id="f6-pipeline">
   <pre class="mermaid">
-flowchart LR
-  E["Editor: lint rules"] -->|"commit"| U["Unit tests: jest-axe"]
-  U -->|"push"| S["Storybook: axe per story"]
-  S -->|"pull request"| B["Browser tests: Playwright and axe"]
-  B -->|"merge"| M["Manual checks and audits"]
-  M -->|"release"| P["Monitoring and feedback"]
+  flowchart TB
+    E["Editor: lint rules"] -->|"commit"| U["Unit tests: jest-axe"]
+    U -->|"push"| S["Storybook: axe per story"]
+    S -->|"pull request"| B["Browser tests: Playwright and axe"]
+    B -->|"merge"| M["Manual checks and audits"]
+    M -->|"release"| P["Monitoring and feedback"]
   </pre>
   <figcaption>Layers of accessibility checking, from the editor to production</figcaption>
 </figure>
@@ -1583,6 +1596,7 @@ flowchart LR
   <li><strong>Reports:</strong> annotate pull requests with the rule, element and fix, so developers learn.</li>
 </ul>
 <p><strong>Not in CI.</strong> Screen reader passes and usability testing with disabled users happen on a schedule and before launches.</p>
+<p><strong>Keeping signal high.</strong> I keep the suite fast by running cheap checks on every commit and the full browser run on key pages. Each failure message names the rule and the element, so that fixing it teaches the developer something.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>How do you avoid flaky tests? (Test stable states, wait for UI events, and ignore known third-party violations with documented exceptions.)</li>
@@ -1602,6 +1616,7 @@ flowchart LR
   <li><strong>Split:</strong> automation on every pull request, a manual keyboard check for each new component, a screen reader pass for each major flow before release, and a periodic expert audit with disabled users.</li>
 </ul>
 <p><strong>Why both.</strong> A page can pass every automated rule and still be unusable. And an audit can find every problem once, and miss the next regression.</p>
+<p><strong>Where each sits.</strong> Automated checks protect against regressions. Manual testing protects against surprises. A new pattern gets a manual pass once, and from then on a scripted test keeps it honest.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Who should do manual testing? (Developers for the keyboard pass, specialists for audits, and disabled users for real usability.)</li>
@@ -1616,7 +1631,7 @@ flowchart LR
 
 <h3 id="s6-audit-process">A step-by-step audit process</h3>
 <p>
-  An audit is a structured review of a product against WCAG, with an output a team can act on. <a class="figref" href="#f6-audit-flow"></a> shows the steps. The important decisions are made early: <strong>scope</strong> (which sites, apps and flows), <strong>the standard</strong> (WCAG 2.2 AA is the usual choice), and <strong>the sample</strong> (pages and states that represent every template and component, not only the home page).
+  An audit is a structured review of a product against WCAG, with an output a team can act on. <a class="figref" href="#f6-audit-flow"></a> shows the steps. <a class="figref" href="#f6-audit-steps"></a> adds the output of each step. The important decisions are made early: <strong>scope</strong> (which sites, apps and flows), <strong>the standard</strong> (WCAG 2.2 AA is the usual choice), and <strong>the sample</strong> (pages and states that represent every template and component, not only the home page).
 </p>
 <figure class="diagram" id="f6-audit-flow">
   <pre class="mermaid">
@@ -1723,7 +1738,7 @@ flowchart TB
 
 <h3 id="s6-ci-process">CI checks and team process</h3>
 <p>
-  Accessibility decays when nobody watches it. Three habits keep it fixed. <strong>Automate the checks</strong> (the earlier subtopics): lint, unit, browser and Storybook checks that fail the build. <strong>Put it in the definition of done</strong>: a story or ticket is not done until its keyboard behaviour works, its names and states are correct, contrast is checked, it works at 400% zoom, and it has passed the automated checks, with a screen reader pass for new patterns. And <strong>add it to each stage of the workflow</strong>: design reviews check colour, focus and states, code reviews check semantics and names, QA runs the keyboard and screen reader pass, and release notes mention behaviour changes. The workflow file below runs lint, unit and end-to-end accessibility checks on every pull request.
+  Accessibility decays when nobody watches it. Three habits keep it fixed. <strong>Automate the checks</strong> (the earlier subtopics): lint, unit, browser and Storybook checks that fail the build. <strong>Put it in the definition of done</strong>: a story or ticket is not done until its keyboard behaviour works, its names and states are correct, contrast is checked, it works at 400% zoom, and it has passed the automated checks, with a screen reader pass for new patterns. And <strong>add it to each stage of the workflow</strong>: design reviews check colour, focus and states, code reviews check semantics and names, QA runs the keyboard and screen reader pass, and release notes mention behaviour changes. The workflow file below runs lint, unit and end-to-end accessibility checks on every pull request, and <a class="figref" href="#f6-dod"></a> shows the checks at each stage of the workflow.
 </p>
 <pre><code class="language-yaml" data-src="06-accessibility/a11y-ci.yml"></code></pre>
 <figure class="diagram" id="f6-dod">
@@ -1781,6 +1796,7 @@ flowchart TB
   <li><strong>Publish</strong> an accessibility statement and schedule the next audit.</li>
 </ol>
 <p><strong>Why shared components first.</strong> One fix to a button or a form field closes many findings across every page that uses it.</p>
+<p><strong>Communicating results.</strong> I give each issue a reproduction, the affected group and a fix, and I report counts by severity and by component. Managers understand a burn-down chart, and developers can act on a ticket.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>How do you handle a huge backlog? (Freeze new violations, fix blockers, then burn down by severity with a funded plan.)</li>
@@ -1805,6 +1821,7 @@ flowchart TB
   <li><strong>Language and title:</strong> <code>lang</code> and a unique title.</li>
 </ul>
 <p><strong>Evidence.</strong> My small checker found 14 of these problems on a bad page and none on the repaired one. The repaired page also gained structure that the checker cannot score: landmarks, a heading outline, a skip link and a visible focus ring.</p>
+<p><strong>Why the list is short.</strong> A handful of causes account for most failures, which is good news: fixing the shared button, form field, link and image components and the colour tokens removes the majority of reported issues across a whole product.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Which ones does automation catch? (Alt, labels, contrast on solid colours, names, language and title. Not focus order, traps or meaning.)</li>
@@ -1825,6 +1842,7 @@ flowchart TB
   <li><strong>Process:</strong> design review for colour, focus and states, code review for semantics, a definition of done with keyboard and zoom checks, regression tests, and a named owner and champions.</li>
 </ul>
 <p><strong>Result.</strong> A fix to one shared component reaches every product, and new features inherit accessibility instead of reinventing it.</p>
+<p><strong>Measuring it.</strong> I track the share of components with documented keyboard behaviour and passing tests, the number of open accessibility bugs by severity, and the time to fix. These show whether the platform is getting better.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Build or buy the widgets? (Adopt a headless library for complex ones and own the styling. Writing a combobox from scratch is rarely worth it.)</li>
@@ -1844,6 +1862,7 @@ flowchart TB
   <li><strong>Feedback:</strong> treat messages as bug reports with severity and an owner.</li>
 </ul>
 <p><strong>Legacy debt.</strong> Freeze it so that no new violations are added, measure it by severity, and burn it down with a funded plan that starts with blockers, shared components and key journeys. Offer an alternative route (a phone number, an accessible document) for gaps that remain.</p>
+<p><strong>Keeping it alive.</strong> I give the statement an owner and a review date. When an audit closes issues or finds new ones, the statement changes in the same release, so it never describes a product that no longer exists.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Is a statement a legal shield? (No. It does not replace conformance, though honest statements and plans matter if a complaint arises.)</li>
@@ -1969,6 +1988,7 @@ flowchart TB
   <li><strong>Verification:</strong> lint and axe in CI, keyboard tests for widgets, screen reader passes, and an accessibility statement.</li>
 </ul>
 <p><strong>Make it specific.</strong> A feed needs a load-more alternative and announced counts. A dashboard needs a data table behind each chart. A chat needs a polite live region that does not steal focus.</p>
+<p><strong>Time check.</strong> If I have one minute I say standard, semantic foundation, keyboard and focus, tokens for contrast, a tested component library and CI plus manual testing. If I have five, I expand the part that the prompt touches most.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>What would you do first on a product with no accessibility work? (Keyboard and screen reader pass on the key journeys, fix blockers, then the shared components.)</li>
@@ -2009,6 +2029,7 @@ flowchart TB
   <li><strong>Monitoring:</strong> add accessibility regressions to release health, and treat accessibility incidents like outages, with post-mortems.</li>
 </ul>
 <p><strong>Principle.</strong> Accessibility is a quality of the whole system, and the best place to guarantee it is the shared platform, not each page.</p>
+<p><strong>Example to give.</strong> A virtualised table is fast but removes rows from the accessibility tree, so I expose the row count and position and test it with a screen reader. This is a good example of a performance trade-off with an accessibility cost.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">
   <li>Can a performance optimisation hurt accessibility? (Yes: infinite scroll, virtualisation and lazy content without alternatives and exposed structure.)</li>
@@ -2265,7 +2286,7 @@ flowchart TB
 <h3 class="q">S8. The home page has an auto-rotating hero carousel. What are the accessibility risks, and what do you do?</h3>
 <div class="answer">
 <ul>
-  <li>Risks: moving content over five seconds with no way to stop it (WCAG 2.2.2), slides vanishing while being read, focus lost when a slide changes, and motion for vestibular users.</li>
+  <li>Risks: moving content over five seconds with no way to stop it (WCAG <span class="std">2.2.2</span>), slides vanishing while being read, focus lost when a slide changes, and motion for vestibular users.</li>
   <li>Best fix: no auto-rotation. If kept, add a visible pause button, pause on hover and focus, and respect <code>prefers-reduced-motion</code> by not starting.</li>
   <li>Make slide controls real buttons with names and state, move all slides in the DOM in a sensible order, and hide inactive slides from the tree and Tab order.</li>
   <li>Do not announce each rotation, and test with a keyboard and a screen reader.</li>
