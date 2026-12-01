@@ -967,3 +967,473 @@ flowchart TB
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 6.5 -->
+<h2 id="s6-focus">Focus management</h2>
+<p class="overview">Browsers manage focus well for ordinary pages and not at all for what a single-page app does on its own: change routes, open dialogs, insert errors, load more content. This topic covers moving focus on route changes, modals and the native <code>&lt;dialog&gt;</code>, dynamic content and errors, matching focus order to visual order, infinite scroll, and tips for React and Angular.</p>
+
+<h3 id="s6-route">Moving focus on route changes in single-page apps</h3>
+<p>
+  When a user follows a link on a traditional site, the browser loads a new page: focus returns to the top, the title changes and a screen reader announces the new page. A single-page app swaps content without a load, so <strong>none of that happens</strong>. Focus stays on the link, the title is stale, and a screen reader says nothing, so a blind user does not know that anything changed, and a keyboard user continues tabbing from the navigation instead of the new content. The fix has three parts: <strong>update <code>document.title</code></strong>, <strong>move focus</strong> to the new page's main heading (<code>tabindex="-1"</code> on the <code>h1</code>, then <code>focus()</code>), and optionally <strong>announce</strong> through a live region. <a class="figref" href="#f6-route"></a> compares the choices for where focus goes.
+</p>
+<figure class="diagram" id="f6-route">
+  <table class="stack">
+    <thead><tr><th>Where focus goes</th><th>Effect</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>Stays on the clicked link</td><td>No signal that the page changed. Tab continues in the navigation</td><td>The bug to avoid</td></tr>
+      <tr><td>The new page's <code>h1</code> (<code>tabindex="-1"</code>)</td><td>The heading is read ("Orders, heading level 1"). Tab continues into the content</td><td>The best default</td></tr>
+      <tr><td>The <code>main</code> element</td><td>The screen reader may read the whole region at once</td><td>Acceptable for short pages, noisy for long ones</td></tr>
+      <tr><td>The top of the document (<code>body</code>)</td><td>Mimics a page load, the user hears the title, then must navigate</td><td>Works, less direct</td></tr>
+      <tr><td>A live region only, focus not moved</td><td>Announces the change, but keyboard users stay in the navigation</td><td>Not enough on its own</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Where to put focus after a client-side route change</figcaption>
+</figure>
+<p>
+  The script builds the same small app twice and clicks "Orders" with the keyboard. In the version that only swaps the content, the document title stayed "Home", focus stayed on the "Orders" link, the next Tab went to "Profile" (another navigation link) and the live region was empty. In the version with the three fixes, the title became "Orders - Shop", focus was on the new "Orders" heading, the next Tab went to the button inside the new content, and the live region said "Orders page loaded". Two cautions: do not move focus for every change of the query string or hash on the same page (a filter change is not a new page), and do not move focus on the very first load, which already behaves correctly.
+</p>
+<pre><code class="language-javascript" data-src="06-accessibility/spa-route-focus.js"></code></pre>
+
+<h3 id="s6-modal">Modals and dialogs: trap, restore and the native dialog element</h3>
+<p>
+  A modal dialog needs five behaviours (<a class="figref" href="#f6-modal-flow"></a>). On open, <strong>focus moves into the dialog</strong>, to the first control, the heading or the safest control. While open, <strong>focus stays inside</strong> (Tab and Shift+Tab wrap around), and the rest of the page is <strong>inert</strong>, meaning it cannot be focused, clicked or read in browse mode. <strong>Escape closes it.</strong> On close, <strong>focus returns to the control that opened it</strong>. And the dialog has a <strong>name</strong> (<code>aria-labelledby</code> pointing at its heading) and, for custom ones, <code>role="dialog"</code> with <code>aria-modal="true"</code>.
+</p>
+<figure class="diagram" id="f6-modal-flow">
+  <pre class="mermaid">
+flowchart TB
+  O["Opener button has focus"] -->|"activate"| M["Dialog opens, page behind is inert"]
+  M -->|"focus moves in"| F["First control or heading"]
+  F -->|"Tab"| L["Last control"]
+  L -->|"Tab wraps"| F
+  F -->|"Escape or Close"| C["Dialog closes"]
+  C -->|"focus returns"| O
+  </pre>
+  <figcaption>The focus trap of a modal: focus enters, stays inside while open, and returns to the opener</figcaption>
+  <p class="credit">Concept: the modal dialog pattern in the WAI-ARIA Authoring Practices Guide and the focus-trap description in MDN's dialog element reference. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  There are three ways to build it, and the script tests all three with the keyboard (<a class="figref" href="#f6-modal-results"></a>). The <strong>div that just appears</strong> is what many sites ship: focus stayed on the opener, five Tab presses reached the buttons behind the dialog, Escape did nothing and focus was lost on close. The <strong>native <code>&lt;dialog&gt;</code> with <code>showModal()</code></strong> moved focus to the first button, kept five Tab presses away from the page behind it, closed on Escape and returned focus to the opener. A <strong>custom dialog using the <code>inert</code> attribute</strong> on the siblings, with a few lines for focus and Escape, behaved the same. The native element is the best choice in modern browsers: it gives the focus trap, the Escape key, the backdrop and the inert page for free, and new code should start there.
+</p>
+<figure class="diagram" id="f6-modal-results">
+  <table class="stack">
+    <thead><tr><th>Dialog</th><th>Focus after opening</th><th>Tab stays in dialog</th><th>Escape closes</th><th>Focus after closing</th></tr></thead>
+    <tbody>
+      <tr><td>A. div that appears</td><td>Stays on the opener</td><td>No (reaches the page behind)</td><td>No</td><td>Lost</td></tr>
+      <tr><td>B. native <code>&lt;dialog&gt;</code></td><td>First button</td><td>Yes</td><td>Yes</td><td>Back on the opener</td></tr>
+      <tr><td>C. custom with <code>inert</code></td><td>First button</td><td>Yes</td><td>Yes (own handler)</td><td>Back on the opener</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Three dialogs tested with the keyboard, as measured in Chromium</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="06-accessibility/focus-modal.js"></code></pre>
+<p>
+  Details that decide quality. <strong>Which control gets focus on open</strong>: the first focusable control is usual, but for a destructive confirmation focus the safe choice (Cancel), and for a long content dialog focus the heading (<code>tabindex="-1"</code>) so that the whole text is read from the start. <strong>Do not use <code>autofocus</code> carelessly</strong>. <strong>Scroll lock</strong>: stop the page behind from scrolling, which <code>showModal()</code> does not do by itself in every browser (VERIFY), with <code>overflow: hidden</code> on the body. <strong>Non-modal</strong> dialogs and popovers (the HTML <code>popover</code> attribute) do not trap focus, and need a way out with Escape and a sensible Tab order. And <strong>nested dialogs</strong> must restore focus one level at a time.
+</p>
+
+<h3 id="s6-dynamic">Dynamic content and error messages</h3>
+<p>
+  Content that appears after the user acts is invisible to a user who cannot see where the change happened. The rule: <strong>tell them, and put them in the right place</strong>. Use focus when the user needs to act on the new content (a validation error summary, a newly opened panel), and a live region when the change is only information (a count, a saved message, a toast). <a class="figref" href="#f6-dynamic"></a> gives a choice for the common cases.
+</p>
+<figure class="diagram" id="f6-dynamic">
+  <table class="stack">
+    <thead><tr><th>Event</th><th>Move focus?</th><th>Announce?</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>Form submit fails with errors</td><td>Yes, to the error summary (<code>tabindex="-1"</code>) or the first invalid field</td><td>The summary is an alert, or the focus move reads it</td><td>Each field also has its own linked error</td></tr>
+      <tr><td>An accordion or disclosure opens</td><td>No. Focus stays on the button</td><td>The state change (<code>aria-expanded</code>) is announced</td><td>Content follows the button in the DOM</td></tr>
+      <tr><td>A toast or status message appears</td><td>No</td><td>Yes: polite live region</td><td>Make it last long enough to read. Provide a way to find it again</td></tr>
+      <tr><td>Search results update as you type</td><td>No</td><td>Yes: "12 results" in a polite region</td><td>Debounce the announcement</td></tr>
+      <tr><td>Content is deleted (list item removed)</td><td>Yes, to the next item or the list heading</td><td>Optional: "Item deleted"</td><td>Never leave focus on a removed element: it falls back to the top of the page</td></tr>
+      <tr><td>A loading state starts or ends</td><td>No</td><td>Yes: "Loading..." and "Loaded" once, or <code>aria-busy</code></td><td>A spinner with no text means nothing to a screen reader</td></tr>
+      <tr><td>Session about to expire</td><td>No</td><td>Assertive, and offer more time</td><td>WCAG 2.2.1 requires a way to extend time limits</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What to do with focus and announcements for common dynamic changes</figcaption>
+</figure>
+<p>
+  The "removed element" row deserves emphasis. When the focused element is deleted, the browser drops focus to the document body, and the keyboard user starts again from the top of the page. Always decide where focus goes <em>before</em> removing the element, for example to the next row, or to the list's heading when the list becomes empty.
+</p>
+
+<h3 id="s6-order">Focus order must match the visual order</h3>
+<p>
+  WCAG 2.4.3 requires a focus order that keeps meaning and operability, and 1.3.2 requires the reading sequence to be correct. In practice: the order of the DOM must equal the visual order. CSS makes it easy to break this. <code>flex-direction: row-reverse</code>, <code>order</code>, grid placement, absolute positioning and <code>float</code> can show the page in one order while the keyboard and screen reader use another. <a class="figref" href="#f6-order"></a> lists the causes and the fixes.
+</p>
+<figure class="diagram" id="f6-order">
+  <table class="stack">
+    <thead><tr><th>Cause</th><th>Symptom</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td><code>order</code> in flexbox or grid, <code>row-reverse</code></td><td>Focus jumps across the screen</td><td>Change the DOM order and keep CSS for presentation. Use <code>order</code> only where reading order does not matter</td></tr>
+      <tr><td>Positive <code>tabindex</code></td><td>An order that is not the visual one, and fragile</td><td>Remove it and fix the DOM order</td></tr>
+      <tr><td>A sidebar placed before <code>main</code> in the DOM but shown after it</td><td>Users tab through the sidebar first</td><td>Put the main content first in the DOM, with a skip link</td></tr>
+      <tr><td>Content moved by JavaScript (drag and drop, portals)</td><td>The new place in the DOM is far from the visual place</td><td>Render modals at the end of the body but manage focus into them. Reorder DOM nodes together with the visual change</td></tr>
+      <tr><td>Hidden duplicate for mobile and desktop</td><td>Focus lands on a hidden copy</td><td>Use <code>display: none</code> for the unused copy so it leaves the Tab order</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Causes of focus order that differs from visual order, with fixes</figcaption>
+</figure>
+<p>
+  A quick test: <strong>tab through the whole page</strong> and watch where the focus ring goes. It should move in a predictable path, and never jump backward or to something off-screen. Do this at every breakpoint, since responsive layouts often reorder blocks only on small screens.
+</p>
+
+<h3 id="s6-infinite">Infinite scroll and lazy-loaded content</h3>
+<p>
+  Infinite scroll is hard to use without a mouse: new items are appended as the user scrolls, and there is no end to reach. A keyboard user can never reach the footer, because more content loads each time they approach it. A screen reader user does not know that new items arrived. Lazy-loaded content raises related problems: content that appears only when scrolled into view may never be read by a screen reader that does not scroll. <a class="figref" href="#f6-infinite"></a> compares the patterns.
+</p>
+<figure class="diagram" id="f6-infinite">
+  <table class="stack">
+    <thead><tr><th>Pattern</th><th>Keyboard and screen reader behaviour</th><th>Recommendation</th></tr></thead>
+    <tbody>
+      <tr><td>Infinite scroll, no alternative</td><td>The footer is unreachable. New items are not announced. Focus position is lost on refresh</td><td>Avoid, or add a visible alternative</td></tr>
+      <tr><td>A "Load more" button</td><td>The user chooses when to load. Focus moves to the first new item, and a live region says "10 more items loaded"</td><td>The simplest accessible choice</td></tr>
+      <tr><td>Pagination with links</td><td>Clear position, bookmarkable, every page has a title. Focus goes to the list heading on change</td><td>Best for tasks that need orientation, such as shopping or search</td></tr>
+      <tr><td>Infinite scroll with a "Load more" fallback and a footer link</td><td>Works for sighted users and keyboard users</td><td>Acceptable if the footer content is also reachable another way</td></tr>
+      <tr><td>Virtualised long list</td><td>Items outside the window do not exist for assistive technology</td><td>Set <code>aria-setsize</code>, <code>aria-posinset</code> or the grid row count, and make sure keyboard moves scroll the list (see the performance trade-offs, Chapter 3)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Infinite scroll, load-more and pagination compared for keyboard and screen reader users</figcaption>
+</figure>
+<p>
+  When items are added, <strong>do not steal focus</strong>, announce the count with a polite live region, and keep the user's place: if the user activated "Load more", move focus to the first new item so that the next Tab goes to new content, and not back to the top. For lazy-loaded images, set <code>width</code> and <code>height</code> (to avoid layout shift) and keep the <code>alt</code> in the markup from the start, since an image that has no alt until it loads is announced as nothing or as a file name. Performance and accessibility agree here: fewer items on the screen and no endless list are good for both (<a class="secref" href="#s3-lazy"></a>).
+</p>
+
+<h3 id="s6-frameworks">Framework tips: React and Angular</h3>
+<p>
+  Frameworks do not manage accessibility for you, and some of their conventions work against it: client routers do not move focus, components re-render and lose focus, and portals put dialogs far from their opener in the DOM. <a class="figref" href="#f6-frameworks"></a> lists the main points for the two frameworks the book uses most. The code files show a React dialog on top of the native element, a React Router focus component, and an Angular router service with the CDK live announcer and focus trap. They need <code>npm install</code>, so they were not run here.
+</p>
+<figure class="diagram" id="f6-frameworks">
+  <table class="stack">
+    <thead><tr><th>Concern</th><th>React</th><th>Angular</th></tr></thead>
+    <tbody>
+      <tr><td>Route change focus and title</td><td>An effect on the location that sets the title and focuses the <code>h1</code>. Some routers have built-in support (VERIFY)</td><td>A router <code>NavigationEnd</code> subscription with <code>Title</code> and focus. The router has a focus option for anchors, not for headings</td></tr>
+      <tr><td>Live announcements</td><td>A live region component at the root, set through context</td><td>CDK <code>LiveAnnouncer</code></td></tr>
+      <tr><td>Modals</td><td>Native <code>&lt;dialog&gt;</code> through a ref, or a library (Radix, React Aria)</td><td>CDK Dialog or Material Dialog (traps and restores focus), or <code>cdkTrapFocus</code></td></tr>
+      <tr><td>Unique ids for <code>label for</code> and <code>aria-*</code></td><td><code>useId()</code></td><td>Generate a stable id per instance in the component</td></tr>
+      <tr><td>Lists with arrow keys</td><td>Roving tabindex or a library hook</td><td>CDK <code>ListKeyManager</code> and <code>FocusKeyManager</code></td></tr>
+      <tr><td>Linting</td><td><code>eslint-plugin-jsx-a11y</code></td><td><code>@angular-eslint</code> template accessibility rules</td></tr>
+      <tr><td>Test helpers</td><td><code>jest-axe</code>, Testing Library queries by role and name</td><td>Testing Library, axe in component tests</td></tr>
+      <tr><td>Common trap</td><td>Re-rendering a list with unstable keys loses focus</td><td><code>*ngFor</code> without <code>trackBy</code> recreates elements and loses focus</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Accessibility concerns and the idiomatic tool for each in React and Angular (VERIFY names for your versions)</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="06-accessibility/Dialog.jsx"></code></pre>
+<pre><code class="language-javascript" data-src="06-accessibility/route-focus.jsx"></code></pre>
+<pre><code class="language-typescript" data-src="06-accessibility/angular-a11y.ts"></code></pre>
+<p>
+  A tip that applies to both: <strong>query your tests by role and accessible name</strong> (<code>getByRole('button', { name: 'Save' })</code>), since tests written that way fail when a control loses its role or name, and so double as accessibility checks. And prefer a well-maintained headless library for complex widgets, because the keyboard and ARIA contract of a combobox or a menu takes much longer to get right than it looks.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. How do you handle focus and announcements when a single-page app changes routes?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Update the document title, move focus to the new page's main heading, and optionally announce the change through a live region. A client-side route change does none of these by itself.</p>
+<ul>
+  <li><strong>The problem:</strong> with no page load, focus stays on the old link, the title is stale, and a screen reader says nothing.</li>
+  <li><strong>Title:</strong> set <code>document.title</code> to a unique, meaningful name.</li>
+  <li><strong>Focus:</strong> give the <code>h1</code> <code>tabindex="-1"</code> and call <code>focus()</code>, so it is read and the next Tab goes into the new content.</li>
+  <li><strong>Announce:</strong> a polite live region such as "Orders page loaded" as a backup.</li>
+  <li><strong>Exceptions:</strong> not on the first load, and not for a filter or hash change on the same page.</li>
+</ul>
+<p><strong>Evidence.</strong> In my test, without the fixes the title stayed "Home", focus stayed on the link, the next Tab went to another navigation link and nothing was announced. With them the title changed, focus was on the heading, the next Tab reached the content and the live region spoke.</p>
+<p><strong>Frameworks.</strong> An effect on the location in React, a <code>NavigationEnd</code> subscription in Angular.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why tabindex -1 on a heading? (It makes the heading focusable by script without adding a Tab stop.)</li>
+  <li>What about scroll position? (Reset it to the top for a new page, and restore it for back navigation.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do you build an accessible modal dialog?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Use the native <code>&lt;dialog&gt;</code> with <code>showModal()</code>. It moves focus in, traps it, closes on Escape and makes the page behind inert. Add a label, and return focus to the opener.</p>
+<ul>
+  <li><strong>On open:</strong> focus moves into the dialog, to the first control, the heading, or the safest control for a destructive action.</li>
+  <li><strong>While open:</strong> focus stays inside, and the page behind is inert (cannot be focused, clicked or read in browse mode).</li>
+  <li><strong>Escape and a visible Close button</strong> close it.</li>
+  <li><strong>On close:</strong> focus returns to the opener.</li>
+  <li><strong>Name:</strong> <code>aria-labelledby</code> pointing at the heading. A custom one needs <code>role="dialog"</code> and <code>aria-modal="true"</code>.</li>
+</ul>
+<p><strong>Evidence.</strong> I tested three versions with the keyboard. The plain div left focus on the opener, let Tab reach the page behind, ignored Escape and lost focus on close. The native dialog and a custom one with the <code>inert</code> attribute did everything right.</p>
+<p><strong>Details.</strong> Lock page scroll, restore focus one level at a time for nested dialogs, and do not use a modal when a non-modal popover will do.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What does inert do? (It makes a subtree non-interactive and removes it from focus and, in many browsers, from the accessibility tree.)</li>
+  <li>How would you build one without dialog? (Inert on the siblings, focus on open, Escape handler, and return focus. Libraries such as Radix do this.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you handle errors and dynamic content so that screen reader and keyboard users do not get lost?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Move focus when the user must act on new content, and use a live region when the change is only information. Never leave focus on an element you remove.</p>
+<ul>
+  <li><strong>Form errors:</strong> on a failed submit, move focus to an error summary (with links to each field), and also link each message to its field with <code>aria-describedby</code> and <code>aria-invalid</code>.</li>
+  <li><strong>Status messages:</strong> a polite live region for "Saved" or "12 results". Assertive only for blocking errors.</li>
+  <li><strong>Disclosures:</strong> keep focus on the button and update <code>aria-expanded</code>.</li>
+  <li><strong>Deletion:</strong> decide where focus goes first (the next item, or the list heading when empty), because removing the focused element drops focus to the top.</li>
+  <li><strong>Loading:</strong> announce "Loading" and "Loaded" once, or use <code>aria-busy</code>.</li>
+</ul>
+<p><strong>Principle.</strong> Focus order must match visual order, so I keep the DOM in reading order and avoid CSS reordering.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Toast messages: any concerns? (They disappear. Use a polite live region, give enough time, and keep important information available elsewhere.)</li>
+  <li>Why not announce every change? (Noise. Users cannot tell what matters, and an assertive stream interrupts what they are reading.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. How would you make an infinite-scroll feed accessible, and what React or Angular pitfalls affect focus?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Prefer a "Load more" button or pagination. If infinite scroll stays, keep the footer reachable, announce new items politely and do not steal focus.</p>
+<ul>
+  <li><strong>The problems:</strong> a keyboard user can never reach the footer, new items are silent to a screen reader, and focus position can be lost.</li>
+  <li><strong>Better patterns:</strong> a "Load more" button that moves focus to the first new item and announces "10 more items loaded", or pagination with links and unique titles.</li>
+  <li><strong>If kept:</strong> a "Load more" fallback, a footer link in the Tab order before the list, an announced count, and <code>aria-setsize</code> and <code>aria-posinset</code> for virtualised lists.</li>
+  <li><strong>Lazy images:</strong> keep <code>alt</code> in the markup, with fixed dimensions to avoid layout shift.</li>
+</ul>
+<p><strong>Framework pitfalls.</strong> In React, unstable keys remount list items and lose focus. In Angular, <code>*ngFor</code> without <code>trackBy</code> recreates elements and loses focus. Both need route-change focus code, and portals can put a dialog far from its opener in the DOM.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Does virtualisation hurt accessibility? (It can, because items outside the window are absent. Expose set size and position, and make arrow keys scroll.)</li>
+  <li>How do you test? (Tab through, check the footer is reachable, and listen with a screen reader after loading more.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 6.6 -->
+<h2 id="s6-visual">Color contrast and visual design</h2>
+<p class="overview">Many accessibility failures are visual: text that cannot be read, meaning carried by colour alone, layouts that break when zoomed, animations that make people ill. This topic covers WCAG contrast ratios, not relying on colour, zoom and reflow, motion and reduced motion, dark mode and contrast preferences, and readable type and target sizes.</p>
+
+<h3 id="s6-contrast">WCAG contrast ratios</h3>
+<p>
+  The <strong>contrast ratio</strong> compares the relative luminance of the lighter and darker of two colours, from 1:1 (identical) to 21:1 (black on white). The formula is <code>(L1 + 0.05) / (L2 + 0.05)</code>, where <code>L</code> is the luminance computed from the colour's linearised RGB channels. WCAG 2 sets the minimums in <a class="figref" href="#f6-thresholds"></a>. Level AA is the target for most sites.
+</p>
+<figure class="diagram" id="f6-thresholds">
+  <table class="stack">
+    <thead><tr><th>Content</th><th>AA</th><th>AAA</th><th>Success criterion</th></tr></thead>
+    <tbody>
+      <tr><td>Normal text (under 18 pt, or under 14 pt bold)</td><td>4.5 to 1</td><td>7 to 1</td><td>1.4.3 and 1.4.6</td></tr>
+      <tr><td>Large text (18 pt or more, or 14 pt bold or more)</td><td>3 to 1</td><td>4.5 to 1</td><td>1.4.3 and 1.4.6</td></tr>
+      <tr><td>User interface components and graphics (borders of inputs, icons, focus rings, chart lines)</td><td>3 to 1 against adjacent colours</td><td>No AAA</td><td>1.4.11</td></tr>
+      <tr><td>Disabled controls and logos</td><td>No requirement</td><td>No requirement</td><td>Exempt, though still worth keeping readable</td></tr>
+    </tbody>
+  </table>
+  <figcaption>WCAG contrast thresholds by type of content</figcaption>
+  <p class="credit">Concept: the contrast minimums in the W3C's "Understanding WCAG" documents 1.4.3 and 1.4.11, and WebAIM's contrast guide. Redrawn from scratch as a new table, nothing copied.</p>
+</figure>
+<p>
+  The script computes the ratio for ten colour pairs, checks them against each threshold and suggests a fix. <a class="figref" href="#f6-contrast-examples"></a> shows the results with a sample of each. The surprising ones: a light grey placeholder (#999 on white) has a ratio of only 2.85 and fails everything, the popular #777 grey fails by a hair (4.48), white text on a bright orange fails badly (2.16), and a pale input border (#ccc on white, 1.61) fails the 3 to 1 rule for user interface parts, so many "clean" designs fail twice, once in text and once in borders. The suggested fix darkens one colour a little until it passes, keeping the hue, which is usually enough for a designer to approve.
+</p>
+<figure class="diagram" id="f6-contrast-examples">
+  <table class="stack">
+    <thead><tr><th>Sample</th><th>Colours</th><th>Ratio</th><th>Result</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td style="color:#767676;background:#fff"><strong>Aa</strong> text</td><td>#767676 on white</td><td>4.54</td><td>Passes AA</td><td>None needed</td></tr>
+      <tr><td style="color:#777777;background:#fff"><strong>Aa</strong> text</td><td>#777777 on white</td><td>4.48</td><td>Fails AA for normal text</td><td>Text #727272 (4.81)</td></tr>
+      <tr><td style="color:#999999;background:#fff"><strong>Aa</strong> placeholder</td><td>#999999 on white</td><td>2.85</td><td>Fails</td><td>Text #737373 (4.74)</td></tr>
+      <tr><td style="color:#fff;background:#ff9800"><strong>Aa</strong> button</td><td>White on #ff9800</td><td>2.16</td><td>Fails</td><td>Background #aa6500 (4.59)</td></tr>
+      <tr><td style="color:#fff;background:#1a73e8"><strong>Aa</strong> button</td><td>White on #1a73e8</td><td>4.51</td><td>Passes AA, narrowly</td><td>None needed</td></tr>
+      <tr><td style="color:#9aa0a6;background:#202124"><strong>Aa</strong> dark mode</td><td>#9aa0a6 on #202124</td><td>6.10</td><td>Passes AA</td><td>None needed</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Contrast ratios of sample colour pairs, from the script, with the sample drawn in those colours</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="06-accessibility/contrast.js"></code></pre>
+<p>
+  Limits to know. The WCAG 2 formula ignores font weight and size within a class, so some pairs that pass look weak and some that fail look fine (a newer method, APCA, tries to model perception better, but it is not part of WCAG 2.2, VERIFY). Text over <strong>images and gradients</strong> must pass at its worst point, so add a solid scrim. <strong>Hover and focus states</strong> need to pass too. And design with <strong>tokens</strong>: define text, background, border and focus colours as pairs that are checked once, in light and dark themes, so that no team can pick an unchecked combination.
+</p>
+
+<h3 id="s6-color-alone">Not relying on colour alone</h3>
+<p>
+  About 8% of men and 0.5% of women have some form of colour vision deficiency (VERIFY), and colour is also lost in bright light, on poor screens and in greyscale printing. WCAG 1.4.1 says that colour must not be the <strong>only</strong> way to convey information, indicate an action, or distinguish an element. Add a second signal: text, an icon, a pattern, an underline, a shape or position. This applies to errors (red text only), required fields (a red asterisk only), links inside text (blue with no underline), charts (series told apart by colour only), status badges and form validation states.
+</p>
+<figure class="diagram" id="f6-color-alone">
+  <table class="stack">
+    <thead><tr><th>Colour-only design</th><th>Add a second signal</th></tr></thead>
+    <tbody>
+      <tr><td>Error shown by a red border</td><td>An error message in text, an icon with a text label, and <code>aria-invalid</code></td></tr>
+      <tr><td>Links inside a paragraph differ only by colour</td><td>Underline them (or a 3 to 1 colour difference plus a non-colour cue on hover and focus)</td></tr>
+      <tr><td>Required fields marked by a red asterisk</td><td>The word "required", or an explained marker, plus the <code>required</code> attribute</td></tr>
+      <tr><td>Chart lines in six colours</td><td>Different line styles or markers, direct labels on the lines, a data table alternative</td></tr>
+      <tr><td>Status dots: green, amber, red</td><td>Text: "Healthy", "Warning", "Failed", or distinct icons</td></tr>
+      <tr><td>Selected tab or menu item shown by colour</td><td>A bar, bold weight or an icon, plus <code>aria-selected</code> or <code>aria-current</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>Common colour-only designs and the second signal that fixes each</figcaption>
+</figure>
+<p>
+  A quick test: view the page in <strong>greyscale</strong> (browser DevTools can emulate colour vision deficiencies, in the Rendering panel) and ask whether you can still understand and use every part.
+</p>
+
+<h3 id="s6-zoom">Text resizing, zoom, reflow and target size</h3>
+<p>
+  Users with low vision zoom in, increase the default font size, or use a magnifier. WCAG asks for three things. <strong>Resize text</strong> up to 200% without loss of content or function (1.4.4). <strong>Reflow</strong> (1.4.10): at 400% zoom on a 1280 pixel window, which is 320 CSS pixels wide, content must fit without scrolling in two dimensions, except for things like maps, tables and data that need both. <strong>Text spacing</strong> (1.4.12): the page must still work if the user raises line height to 1.5, paragraph spacing to 2 times the font size, letter spacing to 0.12 times and word spacing to 0.16 times. And <strong>target size</strong> (2.5.8 in WCAG 2.2): pointer targets at least 24 by 24 CSS pixels, and many guidelines recommend 44 by 44 for touch.
+</p>
+<p>
+  The script tests two layouts at 320 pixels wide (equal to 400% zoom). The rigid one, with fixed pixel widths and heights, needed <strong>sideways scrolling</strong>, <strong>cut off its text</strong> when the font was enlarged to 200%, and had <strong>two buttons smaller than 24 by 24</strong>. The fluid one, with <code>max-width</code>, wrapping flexbox, relative units and minimum sizes, passed all three. The causes of the failures are always the same.
+</p>
+<figure class="diagram" id="f6-zoom">
+  <table class="stack">
+    <thead><tr><th>Cause of failure</th><th>Use instead</th></tr></thead>
+    <tbody>
+      <tr><td>Fixed pixel widths on containers</td><td><code>max-width</code>, percentages, <code>min()</code>, grid with <code>minmax()</code>, and <code>flex-wrap</code></td></tr>
+      <tr><td>Fixed heights on boxes with text</td><td><code>min-height</code>, or no height, so boxes grow with the text</td></tr>
+      <tr><td>Font sizes in pixels, <code>user-scalable=no</code> or <code>maximum-scale=1</code> in the viewport tag</td><td><code>rem</code> and <code>em</code>. Never block pinch zoom</td></tr>
+      <tr><td>Text in images</td><td>Real text styled with CSS</td></tr>
+      <tr><td>Truncation (<code>overflow: hidden</code>, ellipsis) with no other way to read it</td><td>Wrapping, or a way to expand it</td></tr>
+      <tr><td>Fixed or sticky elements that cover half the screen when zoomed</td><td>Make them static at narrow widths, and ensure focused elements are not hidden (WCAG 2.4.11)</td></tr>
+      <tr><td>Tiny close buttons and links packed together</td><td>At least 24 by 24 CSS pixels, with spacing, 44 by 44 for primary touch targets</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Causes of zoom and reflow failures, and the CSS that fixes them</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="06-accessibility/reflow-zoom.js"></code></pre>
+<p>
+  Test it yourself with the browser: set zoom to 400% (or a 320 pixel window), set the browser's default font size to the largest, and use the text spacing bookmarklet. If anything is cut off, overlaps or needs sideways scrolling, fix it.
+</p>
+
+<h3 id="s6-motion">Motion, animation and reduced motion</h3>
+<p>
+  Large or fast motion can cause nausea, dizziness and headaches for people with vestibular disorders, and flashing can trigger seizures. Autoplay motion also distracts people with attention difficulties. The rules: <strong>nothing flashes more than three times in one second</strong> (WCAG 2.3.1, a level A criterion because the harm is physical). <strong>Moving, blinking or auto-updating content that lasts more than five seconds can be paused, stopped or hidden</strong> (2.2.2). <strong>Motion triggered by interaction can be disabled</strong> (2.3.3, AAA). The platform gives users a setting for this, exposed to CSS as <code>prefers-reduced-motion</code>.
+</p>
+<pre><code class="language-html">&lt;style&gt;
+  .hero { animation: float 6s ease-in-out infinite; }
+  .menu { transition: transform 300ms; }
+  /* Respect the operating system setting: remove parallax, auto-play, large movement and zoom effects. */
+  @media (prefers-reduced-motion: reduce) {
+    .hero { animation: none; }
+    .menu { transition: none; }
+    html { scroll-behavior: auto; }
+  }
+&lt;/style&gt;
+&lt;script&gt;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');   // also available to JavaScript, for videos and carousels
+  if (reduce.matches) carousel.pause();
+&lt;/script&gt;</code></pre>
+<figure class="diagram" id="f6-motion">
+  <table class="stack">
+    <thead><tr><th>Type of motion</th><th>Risk</th><th>Do</th></tr></thead>
+    <tbody>
+      <tr><td>Flashing content</td><td>Seizures</td><td>No more than three flashes per second. Avoid large flashing areas completely</td></tr>
+      <tr><td>Parallax, large zoom or spin effects</td><td>Vestibular symptoms</td><td>Remove or reduce under <code>prefers-reduced-motion</code></td></tr>
+      <tr><td>Auto-playing carousels, videos, tickers</td><td>Distraction, time pressure</td><td>No autoplay, or a visible pause control, and pause on hover and focus</td></tr>
+      <tr><td>Smooth scrolling and page transitions</td><td>Vestibular symptoms</td><td>Turn off or shorten when reduced motion is set</td></tr>
+      <tr><td>Small functional feedback (button state, a loading spinner)</td><td>Low</td><td>Keep, in a gentle form. Reduced motion means <em>less</em> motion, not none at all</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Types of motion, their risk and what to do</figcaption>
+</figure>
+
+<h3 id="s6-schemes">Colour schemes, dark mode and contrast preferences</h3>
+<p>
+  Operating systems let people choose how they want pages to look, and CSS media features read those choices: <code>prefers-color-scheme</code> (light or dark), <code>prefers-contrast</code> (more or less), <code>prefers-reduced-motion</code> and <code>forced-colors</code> (Windows High Contrast, where the system replaces your colours with a small palette). Respecting them is accessibility, not decoration: some people with light sensitivity need dark mode, some with low vision need more contrast, and forced colours users rely on your markup using real borders and system colour keywords. The script switches each setting on and reads the result of one page.
+</p>
+<figure class="diagram" id="f6-schemes">
+  <table class="stack">
+    <thead><tr><th>Setting</th><th>Page behaviour in the test</th></tr></thead>
+    <tbody>
+      <tr><td>Defaults</td><td>Light background, dark grey text, animation running, 0.6 s transitions</td></tr>
+      <tr><td>Reduced motion</td><td>Animation off and transitions at 0 s. Colours unchanged</td></tr>
+      <tr><td>Dark mode</td><td>Background rgb(18,18,18), text rgb(236,236,236), border lightened to keep contrast</td></tr>
+      <tr><td>More contrast</td><td>Text changed from grey to pure black, border from mid grey to black</td></tr>
+      <tr><td>Dark and more contrast</td><td>Pure white text on the dark background</td></tr>
+      <tr><td>Forced colors (Windows high contrast)</td><td>The system palette applies: black text on white here, and the border uses a system colour</td></tr>
+    </tbody>
+  </table>
+  <figcaption>How one page responds to each user preference, measured by emulating the setting</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="06-accessibility/media-preferences.js"></code></pre>
+<p>
+  Guidance. Define colours as <strong>custom properties</strong> (design tokens) and change them in the media queries, as the script does. Declare <code>color-scheme: light dark</code> (in CSS or a <code>meta</code> tag) so that browser-drawn parts, such as form controls and scrollbars, follow the scheme. <strong>Test dark mode for contrast too</strong>: a palette that passed in light mode may fail in dark mode, and pure white on pure black can be too harsh, so most designs use off-white on near-black. Offer an in-page theme switch only <em>in addition</em> to the system setting. And in forced-colors mode, do not rely on <code>background-color</code> or <code>box-shadow</code> to show state: use borders and outlines, and the keywords <code>CanvasText</code> and <code>Highlight</code>.
+</p>
+
+<h3 id="s6-type">Readable fonts, spacing and layout</h3>
+<p>
+  Readability is part of accessibility, and especially important for people with dyslexia, low vision and cognitive differences. There is no single rule, but a set of practices with good evidence (<a class="figref" href="#f6-type"></a>). WCAG sets the floor, in 1.4.12 (text spacing must be adjustable without breaking) and 1.4.8 (AAA, which suggests widths and spacing). The rest is design care.
+</p>
+<figure class="diagram" id="f6-type">
+  <table class="stack">
+    <thead><tr><th>Aspect</th><th>Practice</th></tr></thead>
+    <tbody>
+      <tr><td>Size</td><td>Body text of 16 px (1 rem) or more. Never smaller than about 12 px for anything that matters. Use relative units</td></tr>
+      <tr><td>Line height</td><td>About 1.5 times the font size for body text. Never below 1.2</td></tr>
+      <tr><td>Line length</td><td>Roughly 45 to 80 characters per line, set with <code>max-width: 65ch</code></td></tr>
+      <tr><td>Alignment</td><td>Left-aligned (in left-to-right languages). Avoid justified text, which creates uneven gaps that hurt people with dyslexia</td></tr>
+      <tr><td>Paragraphs and spacing</td><td>Space between paragraphs of at least 1.5 times the line height. Short paragraphs, headings and lists</td></tr>
+      <tr><td>Typeface</td><td>A clear sans-serif or a well-hinted serif with distinct letter shapes. Avoid decorative fonts for body text, long italic or all-capitals text</td></tr>
+      <tr><td>Language</td><td>Plain words, short sentences, define abbreviations on first use. Set <code>lang</code>, and <code>lang</code> on foreign phrases</td></tr>
+      <tr><td>Targets and spacing</td><td>Buttons and links at least 24 by 24 CSS pixels, with space between them, 44 by 44 for touch</td></tr>
+      <tr><td>Consistency</td><td>Same navigation, same place for help, same labels for the same things (WCAG 3.2.3, 3.2.4, 3.2.6)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Readable type and layout practices</figcaption>
+</figure>
+<p>
+  A last point on <strong>user control</strong>: do not override the user's own settings. Do not set <code>user-select: none</code> on content, do not block zoom, do not disable paste in fields, and keep text selectable, because many readers rely on browser reading modes, custom stylesheets and extensions.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What are the WCAG contrast requirements, and how do you check and enforce them?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> At level AA, normal text needs a contrast ratio of at least 4.5 to 1, large text and user interface components such as input borders, icons and focus rings need 3 to 1. Level AAA raises text to 7 to 1.</p>
+<ul>
+  <li><strong>Formula:</strong> (L1 + 0.05) / (L2 + 0.05), using the relative luminance of the lighter and darker colour, from 1:1 to 21:1.</li>
+  <li><strong>Large text:</strong> 18 pt or more, or 14 pt bold or more.</li>
+  <li><strong>Common failures:</strong> in my test, #999 placeholder on white scored 2.85, #777 on white 4.48 (just under), white on orange #ff9800 2.16, and a #ccc input border 1.61.</li>
+  <li><strong>Checking:</strong> DevTools contrast picker, axe and Lighthouse for text, and manual checks for text over images and gradients, hover and focus states, and dark mode.</li>
+  <li><strong>Enforcing:</strong> design tokens with pairs checked once, in light and dark themes, plus automated checks in CI.</li>
+</ul>
+<p><strong>Limits.</strong> The ratio ignores weight and size within a class, and text on images must pass at its worst point.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What about disabled buttons? (Exempt from the rule, but readable ones are kinder.)</li>
+  <li>Is 4.5 to 1 enough for everyone? (It is the AA minimum. Some users need more, which is why <code>prefers-contrast</code> exists.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do you make a layout work at 200% text size and 400% zoom, and why not rely on colour alone?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Use fluid, relative layout so that content reflows, and give every piece of information a second signal besides colour.</p>
+<ul>
+  <li><strong>Reflow (1.4.10):</strong> at 320 CSS pixels wide (400% zoom) there must be no two-dimensional scrolling. Use <code>max-width</code>, wrapping flexbox or grid, and relative units.</li>
+  <li><strong>Resize text (1.4.4):</strong> up to 200% with no loss. Avoid fixed heights, use <code>min-height</code>, and never block pinch zoom.</li>
+  <li><strong>Text spacing (1.4.12):</strong> the page must survive larger line, letter and paragraph spacing.</li>
+  <li><strong>Target size (2.5.8):</strong> at least 24 by 24 CSS pixels.</li>
+  <li><strong>Colour alone (1.4.1):</strong> pair colour with text, an icon, an underline or a pattern, for errors, required fields, links, charts and status.</li>
+</ul>
+<p><strong>Evidence.</strong> In my test the fixed-width layout needed sideways scrolling at 320 pixels, cut off its text at 200%, and had two tiny buttons. The fluid one passed all three.</p>
+<p><strong>Testing.</strong> Zoom to 400%, enlarge the default font, apply the text spacing bookmarklet, and view in greyscale.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is exempt from reflow? (Content that needs two dimensions, such as maps, data tables and some diagrams.)</li>
+  <li>Why is user-scalable=no a failure? (It blocks pinch zoom, which low-vision users rely on.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you handle reduced motion, dark mode and high contrast?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Read the user's operating system preferences through media queries, and build the design from tokens that can change with them.</p>
+<ul>
+  <li><strong><code>prefers-reduced-motion: reduce</code>:</strong> remove parallax, autoplay, large movement and smooth scroll. Keep small functional feedback. Check it in JavaScript with <code>matchMedia</code> for carousels and video.</li>
+  <li><strong><code>prefers-color-scheme: dark</code>:</strong> swap colour tokens, and re-check contrast, since a palette that passes in light mode can fail in dark.</li>
+  <li><strong><code>prefers-contrast: more</code>:</strong> increase text and border contrast.</li>
+  <li><strong><code>forced-colors: active</code>:</strong> Windows high contrast replaces your colours, so use real borders and outlines, and system colour keywords, not backgrounds and shadows alone.</li>
+  <li><strong>Also:</strong> <code>color-scheme: light dark</code> so form controls follow, and flashing never above three times a second.</li>
+</ul>
+<p><strong>Evidence.</strong> In my test, switching reduced motion stopped the animation and set transitions to 0, dark mode swapped the palette, more contrast moved grey text to pure black, and forced colors applied the system palette.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is reduced motion "no motion"? (No. It means less, so keep subtle functional feedback.)</li>
+  <li>Should you offer a theme toggle? (Yes, in addition to the system setting, never instead of it.)</li>
+</ul>
+</div>
+</div>
