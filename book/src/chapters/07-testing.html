@@ -1059,3 +1059,206 @@ flowchart TB
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 7.6 -->
+<h2 id="s7-other">Other testing types</h2>
+<p class="overview">Functional tests answer "does it do the right thing". Four other kinds of test answer questions that functional tests cannot: is it usable by everyone (accessibility), is it fast enough (performance), does the frontend still agree with the backend (contract), and does it work on the browsers and devices people use (cross-browser and device). This topic adds each kind to the strategy, shows where it runs, and links to the chapters that cover the detail.</p>
+
+<h3 id="s7-a11y-test">Accessibility testing in the test strategy</h3>
+<p>
+  Chapter 6 covers accessibility in depth, including the tools (<a class="secref" href="#s6-tools"></a>) and what automation can and cannot find (<a class="secref" href="#s6-limits"></a>). Here the point is where it fits in the test levels. Automated checks with <strong>axe-core</strong> find a third to a half of the problems (the share varies by study, VERIFY), and they are cheap, so they belong at every level. The rest needs people. <a class="figref" href="#f7-a11y-levels"></a> puts each check where it is cheapest.
+</p>
+<figure class="diagram" id="f7-a11y-levels">
+  <table class="stack">
+    <thead><tr><th>Level</th><th>What to run</th><th>What it catches</th><th>What it misses</th></tr></thead>
+    <tbody>
+      <tr><td>Editor and lint</td><td>A linter with accessibility rules for your framework (for example <code>eslint-plugin-jsx-a11y</code>)</td><td>Missing alt text, click handlers on a <code>div</code>, invalid ARIA, at write time</td><td>Anything that depends on the rendered page</td></tr>
+      <tr><td>Component tests</td><td>The <code>getByRole</code> queries themselves, plus an axe check such as <code>jest-axe</code> on the rendered component</td><td>Missing names, bad roles and label links. A test that cannot find a button by its role has found a bug</td><td>Layout and contrast rules that need real styles (jsdom has no layout)</td></tr>
+      <tr><td>Stories</td><td>The Storybook axe add-on on every story</td><td>Contrast, names and structure in every state of a component</td><td>Page-level problems, such as heading order</td></tr>
+      <tr><td>End-to-end</td><td>axe on key pages (<code>@axe-core/playwright</code>), plus scripted keyboard paths: tab order, focus after a route change, dialog trap</td><td>Page-level structure, focus handling, keyboard use</td><td>Whether a screen reader says something sensible</td></tr>
+      <tr><td>Manual</td><td>Keyboard-only use, a screen reader, 400% zoom, reduced motion, testing with disabled users</td><td>The rest: clarity, reading order, meaning, usability</td><td>Nothing automated, but it is slow, so do it on key journeys and before releases</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Where accessibility checks run in the test levels (Chapter 6 gives the details)</figcaption>
+  <p class="credit">Concept: the testing guidance in the W3C WAI "Evaluating Web Accessibility" overview and the axe-core documentation. Rewritten as a new table, nothing copied.</p>
+</figure>
+<p>
+  Two habits make this work. <strong>Query by role in every test</strong>, so a missing name breaks the test and the product at the same time (see <a class="secref" href="#s7-queries"></a>). And <strong>start with a baseline</strong>: fail the build on <em>new</em> violations, and track the old ones as work to do, otherwise a legacy page blocks every release and people turn the check off.
+</p>
+
+<h3 id="s7-perf-test">Performance testing in the test strategy</h3>
+<p>
+  A performance regression is a bug that no functional test sees: every assertion passes, and the page is two seconds slower. Chapter 3 explains what to measure (<a class="secref" href="#s3-lab-field"></a>, <a class="secref" href="#s3-budgets"></a>) and how to run Lighthouse (<a class="secref" href="#s3-lighthouse"></a>). In the test strategy, the question is <strong>which check runs where</strong>, and the answer follows the same trade-off as other tests: cheap, deterministic checks on every pull request, and heavier, noisier ones on a schedule or in production (<a class="figref" href="#f7-perf-tests"></a>).
+</p>
+<figure class="diagram" id="f7-perf-tests">
+  <table class="stack wide">
+    <thead><tr><th>Check</th><th>Runs</th><th>Measures</th><th>Strength</th><th>Weakness</th></tr></thead>
+    <tbody>
+      <tr><td>Bundle size budget (for example <code>size-limit</code>, a build plugin)</td><td>Every pull request</td><td>Bytes of JavaScript and CSS per route</td><td>Fast, exact, catches a heavy new dependency before merge</td><td>Bytes are not speed</td></tr>
+      <tr><td>Lighthouse CI with budgets</td><td>Pull request or preview deployment</td><td>Lab metrics: LCP, CLS, total blocking time, score</td><td>Reproducible, shows the cause</td><td>Noisy on shared CI machines, so use several runs and median values. Lab, not users</td></tr>
+      <tr><td>Component or function benchmarks</td><td>On demand or nightly</td><td>Render time, a heavy function</td><td>Pinpoints a hot spot</td><td>Micro-results may not matter to users</td></tr>
+      <tr><td>Load test (k6, Artillery, Gatling)</td><td>Before big events, nightly on staging</td><td>Backend latency and errors under many users</td><td>Finds limits of APIs and the CDN</td><td>Needs realistic data and a safe environment, and it tests the backend more than the frontend</td></tr>
+      <tr><td>Synthetic monitoring</td><td>Every few minutes, in production</td><td>Key journeys from several regions</td><td>Detects outages and slow paths before users report them</td><td>Scripted paths only</td></tr>
+      <tr><td>Real user monitoring (RUM)</td><td>Always, in production</td><td>Core Web Vitals from real devices and networks</td><td>The truth about users</td><td>Arrives after the release, so combine with canaries</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Performance checks by where they run (Chapter 3 explains the metrics, Chapter 5 the monitoring)</figcaption>
+</figure>
+<p>
+  Advice for the interview. Say that you would use <strong>budgets in CI</strong> to stop regressions at the source, <strong>lab tests</strong> to diagnose, and <strong>RUM</strong> to know what users get, and that the three disagree on purpose: lab data is controlled and field data is real. Make the budget a failure only when the margin is clear, and compare with the main branch, so machine noise does not turn the check into a joke. Pair the metrics with a plan to roll back (see <a class="secref" href="#s7-prod"></a>).
+</p>
+
+<h3 id="s7-contract">Contract testing: keeping the frontend and the API in agreement</h3>
+<p>
+  Most frontend bugs that reach production at a team boundary come from <strong>drift</strong>: the backend renames a field, and the frontend, tested only against its own mocks, keeps passing. Mocked tests are fast, but they only prove that the frontend agrees with <em>itself</em>. An end-to-end test would catch the drift, but late, slowly and with a vague message. A <strong>contract test</strong> catches it early and with a precise one (<a class="figref" href="#f7-contract-flow"></a>). In <strong>consumer-driven contract testing</strong>, the consumer (the web app) writes down the requests it makes and the parts of the responses it relies on. That file is the <strong>contract</strong>. The provider (the API) runs it against its real code in its own pipeline, and a breaking change fails <em>the provider's build</em>, before release, with a message that names the field.
+</p>
+<figure class="diagram" id="f7-contract-flow">
+  <pre class="mermaid">
+flowchart TB
+  A["Frontend tests with a mock provider"] -->|"record what is used"| B["Contract file"]
+  B -->|"publish"| C["Shared broker or repository"]
+  C -->|"fetch latest"| D["Backend pipeline"]
+  D -->|"replay against the real API"| E{"All interactions match?"}
+  E -->|"yes"| F["Safe to deploy"]
+  E -->|"no, names the field"| G["Build fails before release"]
+  </pre>
+  <figcaption>Consumer-driven contract testing: the frontend states its needs, the backend proves it still meets them</figcaption>
+  <p class="credit">Concept: consumer-driven contracts as described by Ian Robinson and Martin Fowler ("Consumer-Driven Contracts"), and the Pact documentation. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The first file is a contract test in about forty lines of plain Node, so that the idea is visible. The contract states <em>shapes</em> (a number, a string, a list of objects with a name and a quantity) and not exact values, so the provider can change data freely. The checker replays each interaction against three versions of the provider. The second file shows the same test with Pact, the best-known tool, which adds a mock server, a published file and a broker with a "can I deploy" check. It was not run here, because it needs a package that cannot be installed in the sandbox.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/contract-test.js"></code></pre>
+<pre><code class="language-javascript" data-src="07-testing/pact-consumer.test.js"></code></pre>
+<figure class="diagram" id="f7-contract-results">
+  <table class="stack">
+    <thead><tr><th>Provider version</th><th>Change</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Version 1</td><td>The current API</td><td>Passes</td></tr>
+      <tr><td>Version 1 plus a new field (<code>carrier</code>)</td><td>An added field, which the frontend does not use</td><td>Passes: adding is safe</td></tr>
+      <tr><td>Version 2</td><td>Renames <code>total</code> to <code>amount</code> and <code>items[].qty</code> to <code>quantity</code></td><td><strong>Fails</strong>: <code>body.total: missing</code> and <code>body.items[0].qty: missing</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>Measured result of one contract against three versions of the provider</figcaption>
+</figure>
+<p>
+  Version 2 "cleaned up" the API and would have broken the web app. Without a contract, every frontend test would still have passed, because they all use mocks. With one, the <em>backend</em> pipeline failed and named the missing fields. Three limits are worth stating. A contract covers <strong>shape</strong>, not behaviour, so it does not replace tests of the provider's logic. It needs <strong>cooperation</strong> between teams and a place to publish and verify files. And it does not help with <strong>unknown consumers</strong>, such as a public API, where you version the API and test it against a schema instead. Alternatives for a simpler start: generate types and mocks from an <strong>OpenAPI</strong> or GraphQL schema, and fail the build when the schema changes in a breaking way. The schema is a contract, written by the provider.
+</p>
+
+<h3 id="s7-cross-browser">Cross-browser and device testing</h3>
+<p>
+  Users arrive with different <strong>engines</strong> (Blink in Chrome and Edge, WebKit in Safari and every browser on iPhone, Gecko in Firefox), <strong>screen sizes</strong>, <strong>input types</strong> (mouse, touch, keyboard) and <strong>pixel densities</strong>. Two different things need testing, and people confuse them. <strong>Emulation</strong> changes the viewport, pixel ratio, touch support and user agent inside one engine. It is cheap and finds layout and input problems. <strong>Real engines and devices</strong> are the only way to find rendering and API differences. The script below loads one page in a desktop profile and in three device profiles (iPhone 13, Pixel 7, iPad) and reads what the page sees. All four ran in Chromium, because that is the only engine installed in the sandbox.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/cross-device.js"></code></pre>
+<figure class="diagram" id="f7-cross-results">
+  <table class="stack wide">
+    <thead><tr><th>Profile</th><th>Viewport</th><th>Pixel ratio</th><th>Touch</th><th>Hover input</th><th>Menu button</th><th>Nav links visible</th></tr></thead>
+    <tbody>
+      <tr><td>Desktop</td><td>1280 by 720</td><td>1</td><td>no</td><td>yes</td><td>hidden</td><td>3</td></tr>
+      <tr><td>iPhone 13</td><td>390 by 664</td><td>3</td><td>yes</td><td>no</td><td>shown</td><td>0</td></tr>
+      <tr><td>Pixel 7</td><td>412 by 839</td><td>2.625</td><td>yes</td><td>no</td><td>shown</td><td>0</td></tr>
+      <tr><td>iPad (gen 7)</td><td>810 by 1080</td><td>2</td><td>yes</td><td>no</td><td>hidden</td><td>3</td></tr>
+    </tbody>
+  </table>
+  <figcaption>One page under four device profiles (measured in Chromium with Playwright emulation)</figcaption>
+</figure>
+<p>
+  The emulated profiles behaved as a user would expect: phones switched to the menu button and hid the links (the media query for 600 pixels matched), the tablet at 810 pixels kept the links, and the touch devices reported no hover input, so the hover-only tip was hidden. These are the checks emulation does well: <strong>responsive layout</strong>, <strong>touch and hover</strong>, <strong>pixel density</strong>. It cannot show that Safari renders a flex gap differently, that Firefox lacks a newer API, or that an iPhone adjusts viewport height when the address bar moves. Those need the <strong>real engines</strong>: Playwright runs Chromium, Firefox and WebKit from one test file (the <code>projects</code> list in the configuration shown earlier), and cloud services (BrowserStack, Sauce Labs, LambdaTest, VERIFY) provide real devices for the last mile.
+</p>
+<figure class="diagram" id="f7-browser-matrix">
+  <table class="stack">
+    <thead><tr><th>Question</th><th>Approach</th></tr></thead>
+    <tbody>
+      <tr><td>Which browsers and devices?</td><td>Read your analytics, support the ones with real share (plus the ones your contracts require), and write the support policy down. For example: the last two versions of Chrome, Safari, Firefox and Edge, and iOS and Android from the last few years (VERIFY against your data)</td></tr>
+      <tr><td>Which tests run on all of them?</td><td>The smoke and critical-path end-to-end tests on three engines. The rest on one engine, usually Chromium</td></tr>
+      <tr><td>How do you find compatibility bugs earlier?</td><td>Lint for unsupported APIs against a browserslist target, use feature detection and progressive enhancement, and check support data (Can I use, MDN compatibility tables)</td></tr>
+      <tr><td>How do you deal with real-device problems?</td><td>A small device lab or a cloud service for the final check, and error monitoring by browser and version from production (Chapter 5)</td></tr>
+      <tr><td>What do you test with a real mobile browser?</td><td>Touch gestures, virtual keyboard, viewport changes, safe areas, performance on slow CPUs, and network conditions</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A practical approach to browser and device coverage</figcaption>
+</figure>
+<p>
+  The honest summary for an interview: <strong>emulate for layout and input, run three engines for the critical paths, and use real devices and production monitoring for the long tail</strong>. Testing everything everywhere is not affordable, so the support policy and the analytics decide.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What is contract testing, and when do you need it in a frontend project?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A contract test checks that a consumer (the frontend) and a provider (the API) agree on request and response shapes. I need it when the teams or deployments are separate and frontend tests rely on mocks, because mocks can drift from the real API without any test failing.</p>
+<ul>
+  <li><strong>Consumer-driven:</strong> the frontend records what it sends and which parts of the response it uses. The file is published, and the provider runs it against its real code in its own pipeline.</li>
+  <li><strong>What fails and where:</strong> a rename or a removal fails the backend build, naming the field, before release. In my demo, version 2 of the API failed with <code>body.total: missing</code>, and an added field passed.</li>
+  <li><strong>Tools:</strong> Pact is the best-known. A simpler start is to generate types and mocks from an OpenAPI or GraphQL schema and fail the build on breaking schema changes.</li>
+  <li><strong>Compared with end-to-end tests:</strong> a contract fails earlier, faster and with a clear cause, and it does not need the whole system running.</li>
+</ul>
+<p><strong>Limits.</strong> It checks shape and not behaviour, it needs the teams to cooperate and a place to publish contracts, and it does not suit a public API with unknown consumers, where versioning and schema checks do the job. For one team that owns both sides in one repository, shared types and an end-to-end test may be enough.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is adding a field a breaking change? (No, for consumers that ignore unknown fields. Removing or renaming a field, or changing a type, is.)</li>
+  <li>What is "can I deploy"? (A check against the broker that every verified contract matches the version you are about to release.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do you test performance in a frontend project, and what do you automate?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I use cheap, deterministic checks on every pull request (bundle budgets, Lighthouse CI against the main branch), diagnostic lab runs when something regresses, and real user monitoring in production to see what users get.</p>
+<ul>
+  <li><strong>Pull request:</strong> bundle size per route, and a Lighthouse CI run on a preview deployment with budgets for LCP, CLS and blocking time. Run several times and use the median, because CI machines are noisy.</li>
+  <li><strong>Diagnosis:</strong> traces, flame charts and profiling for the cause when a budget fails (Chapter 3).</li>
+  <li><strong>Load:</strong> k6 or similar on staging before big events. It tests the backend and CDN more than the page.</li>
+  <li><strong>Production:</strong> synthetic checks on key journeys and real user monitoring of Core Web Vitals, with alerts on regressions by release.</li>
+  <li><strong>Release:</strong> a canary with a metric check, and a fast rollback.</li>
+</ul>
+<p><strong>Why three kinds.</strong> Lab data is controlled and repeatable, and field data is real and varied, so they disagree on purpose. Budgets stop regressions at the source, and field data tells whether the budget was the right one.</p>
+<p><strong>Pitfall.</strong> A strict threshold that fails on noise will be disabled. Compare to a baseline and fail only on clear regressions.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why does Lighthouse in CI differ from real users? (Different devices, networks and caches. It is a lab measurement.)</li>
+  <li>What would you track per release? (LCP, INP and CLS at the 75th percentile, split by device and route.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you handle accessibility in tests, and what cannot be automated?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I add automated checks at every level (lint, role-based queries, axe in component tests and stories, axe on key pages in end-to-end tests) and keep manual keyboard and screen reader passes for what automation cannot judge.</p>
+<ul>
+  <li><strong>Lint and component tests:</strong> accessibility lint rules, and <code>getByRole</code> queries, which fail when a control has no role or name.</li>
+  <li><strong>Stories and pages:</strong> an axe add-on on every story, and axe on key pages in Playwright, with scripted keyboard paths for tab order, focus after a route change and a dialog trap.</li>
+  <li><strong>Baseline:</strong> fail on new violations and track existing ones, so a legacy page does not block every release.</li>
+  <li><strong>Manual:</strong> keyboard-only use, a screen reader, 400% zoom, reduced motion, and testing with disabled users.</li>
+</ul>
+<p><strong>What automation cannot judge.</strong> Whether alt text is meaningful, whether the reading order makes sense, whether the focus moves somewhere sensible, whether an error message helps, and whether the screen reader announcement is clear. Automated tools find only a part of the issues (a third to a half in some studies, VERIFY), so a clean report is not a pass.</p>
+<p><strong>Where jsdom stops.</strong> It has no layout and no real styles, so contrast checks belong in a real browser, in stories or end-to-end tests.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Which test finds a missing label cheapest? (A component test that queries by role and name.)</li>
+  <li>How do you keep accessibility from regressing? (Tests in CI, accessible components in the design system, and ownership.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. How do you decide which browsers and devices to test, and does device emulation replace real devices?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I decide from analytics and a written support policy, run the critical paths on all three engines, and use emulation for layout and input. Emulation does not replace real engines or devices, because it changes the viewport and input, not the rendering engine.</p>
+<ul>
+  <li><strong>Decide:</strong> read the traffic data, add contractual requirements, and write the policy (for example the last two versions of the major browsers, and recent iOS and Android).</li>
+  <li><strong>Emulation:</strong> viewport, pixel ratio, touch, hover, user agent. In my test it showed the mobile menu appearing under 600 pixels and the hover tip disappearing on touch devices. It is cheap and finds responsive bugs.</li>
+  <li><strong>Engines:</strong> Chromium, Firefox and WebKit through Playwright projects. Safari bugs, including every iPhone browser, need WebKit.</li>
+  <li><strong>Real devices:</strong> a cloud service or a small lab for touch gestures, the virtual keyboard, viewport changes and slow CPUs.</li>
+  <li><strong>Production:</strong> error and performance monitoring split by browser and version finds the long tail.</li>
+</ul>
+<p><strong>Trade-off.</strong> Every extra browser multiplies run time, flakiness and visual baselines, so run the smoke and critical tests everywhere and the rest on one engine.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What would you do for a bug that only occurs in Safari? (Reproduce in WebKit, write a failing test, fix, then keep the test in the three-engine set.)</li>
+  <li>How do you avoid unsupported APIs? (A browserslist target with lint rules, feature detection and fallbacks.)</li>
+</ul>
+</div>
+</div>
