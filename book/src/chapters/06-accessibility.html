@@ -1437,3 +1437,890 @@ flowchart TB
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 6.7 -->
+<h2 id="s6-tools">Accessibility tools</h2>
+<p class="overview">Tools find a lot of accessibility problems quickly, and miss a lot of others. This topic covers the automated tools (Lighthouse, axe, WAVE, Accessibility Insights), the checks you can add while coding and in CI, the browser's own accessibility tools, and a clear comparison of what automation catches and what only a human can find.</p>
+
+<h3 id="s6-automated">Automated scanners: Lighthouse, axe, WAVE and Accessibility Insights</h3>
+<p>
+  An automated scanner loads a page, applies a set of rules to the DOM and the computed styles, and reports violations with the element, the rule and a suggested fix. Most are built on the same open-source rules engine, <strong>axe-core</strong>, from Deque. <a class="figref" href="#f6-scanners"></a> compares the common ones. Run at least two, since they differ in rules and in how they handle dynamic pages, and run them on <em>states</em>, not only on the first load: with a dialog open, with an error showing, with a menu expanded.
+</p>
+<figure class="diagram" id="f6-scanners">
+  <table class="stack">
+    <thead><tr><th>Tool</th><th>Where it runs</th><th>Strengths</th><th>Watch out for</th></tr></thead>
+    <tbody>
+      <tr><td>Lighthouse (Chrome DevTools, CLI, PageSpeed)</td><td>Page load in the browser or CI</td><td>Accessibility score with a short list, easy to automate, uses axe-core rules. Also checks performance (Chapter 3)</td><td>The score is only the automatable subset: 100 does not mean accessible. A subset of the rules</td></tr>
+      <tr><td>axe DevTools (browser extension) and axe-core</td><td>Browser extension, any test runner</td><td>The most used engine, few false positives, clear fix guidance, "needs review" items. Guided tests in the paid version</td><td>Only what is in the page at the moment you run it</td></tr>
+      <tr><td>WAVE (WebAIM)</td><td>Browser extension or online</td><td>Visual: icons overlaid on the page for errors, alerts, structure, ARIA and contrast. Good for learning and for content reviewers</td><td>A report, not a test. Not suited to CI</td></tr>
+      <tr><td>Accessibility Insights (Microsoft)</td><td>Browser extension, also desktop</td><td>FastPass automated scan, plus a guided manual assessment for the tests tools cannot do (keyboard, focus, headings, landmarks)</td><td>Takes longer. Best for audits, not for every commit</td></tr>
+      <tr><td>Pa11y, Sa11y and similar command-line or CMS tools</td><td>CI, or inside a CMS editor</td><td>Easy to schedule across many pages. Editors get feedback before publishing</td><td>Usually the same rule limits</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Common automated accessibility scanners compared (features may have changed, VERIFY)</figcaption>
+</figure>
+<p>
+  Read the results as three bins: <strong>violations</strong> (definitely wrong, fix them), <strong>incomplete or "needs review"</strong> (the tool could not decide, a human must) and <strong>passes</strong> (the rule found nothing, which is a very different thing from "accessible"). A clean report only tells you that the rules the tool can check were not broken. The last subtopic of this topic shows how much that leaves out.
+</p>
+
+<h3 id="s6-dev-time">Tools for developers: linting, unit tests, end-to-end tests and Storybook</h3>
+<p>
+  The cheapest place to catch a problem is where it is written. <a class="figref" href="#f6-pipeline"></a> shows the layers, from the editor to the release. Each layer sees different things: a <strong>linter</strong> reads source code and cannot know what a component renders at run time. A <strong>unit test</strong> with axe runs on rendered markup, but a simulated DOM has no layout, so colour contrast and visibility rules cannot work there. An <strong>end-to-end test</strong> in a real browser can check contrast and keyboard flow. <strong>Storybook</strong> shows each component in each state, which is where accessibility bugs hide (error, empty, long text, disabled).
+</p>
+<figure class="diagram" id="f6-pipeline">
+  <pre class="mermaid">
+flowchart LR
+  E["Editor: lint rules"] -->|"commit"| U["Unit tests: jest-axe"]
+  U -->|"push"| S["Storybook: axe per story"]
+  S -->|"pull request"| B["Browser tests: Playwright and axe"]
+  B -->|"merge"| M["Manual checks and audits"]
+  M -->|"release"| P["Monitoring and feedback"]
+  </pre>
+  <figcaption>Layers of accessibility checking, from the editor to production</figcaption>
+</figure>
+<figure class="diagram" id="f6-dev-tools">
+  <table class="stack">
+    <thead><tr><th>Tool</th><th>Catches</th><th>Cannot see</th></tr></thead>
+    <tbody>
+      <tr><td><code>eslint-plugin-jsx-a11y</code> (React), Angular template lint rules</td><td>Missing alt, click handlers without keys on non-interactive elements, invalid ARIA, positive tabindex, autofocus, anchors without href</td><td>What components render at run time, styles, anything outside your own JSX</td></tr>
+      <tr><td><code>jest-axe</code>, <code>vitest-axe</code></td><td>Rule violations in rendered component markup: names, roles, labels, ARIA validity</td><td>Layout, contrast and visibility (no layout engine in a simulated DOM)</td></tr>
+      <tr><td>Testing Library queries (<code>getByRole</code>, <code>getByLabelText</code>)</td><td>A control that has lost its role or name makes the test fail</td><td>Anything you do not query</td></tr>
+      <tr><td>Playwright or Cypress with axe</td><td>Full page in a real browser, including contrast, with real routes and states. Keyboard and focus flows you script</td><td>What you did not script. Screen reader speech</td></tr>
+      <tr><td>Storybook a11y addon, with the test runner</td><td>Every component state, in isolation, on every pull request</td><td>Interaction between components, page-level order and landmarks</td></tr>
+      <tr><td>CI job and budget</td><td>Regressions: the build fails on new violations</td><td>The same limits as the tools it runs</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Developer-time accessibility tools, what each catches and what it cannot see</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="06-accessibility/eslint.config.js"></code></pre>
+<pre><code class="language-javascript" data-src="06-accessibility/jest-axe.test.js"></code></pre>
+<pre><code class="language-javascript" data-src="06-accessibility/playwright-axe.spec.js"></code></pre>
+<pre><code class="language-javascript" data-src="06-accessibility/storybook-a11y.js"></code></pre>
+<p>
+  The Playwright file shows the two kinds of check side by side. The first test runs axe on three pages with the WCAG tags, and it asserts that the list of violations is empty. The second is a <em>behaviour</em> test that no scanner can do for you: the dialog opens, Tab stays inside, Escape closes it and focus returns to the button that opened it. Write one like it for each custom widget, using roles and accessible names to find elements, so that the test also fails when a role or a name is lost. These four files need <code>npm install</code>, so only their syntax was checked in the book sandbox.
+</p>
+
+<h3 id="s6-browser-tools">Browser developer tools</h3>
+<p>
+  Every major browser can show you what assistive technology sees. In <strong>Chrome DevTools</strong>, the Elements panel has an <em>Accessibility</em> pane with the computed name, role, description and properties of the selected element, and an option to browse the full accessibility tree. The <em>color picker</em> shows the contrast ratio of text against its background and marks the AA and AAA lines. The <em>Rendering</em> panel can emulate vision deficiencies (blurred vision, protanopia and others), <code>prefers-reduced-motion</code>, <code>prefers-color-scheme</code>, <code>prefers-contrast</code> and forced colors, and it can highlight focused elements. <strong>Firefox</strong> has an Accessibility panel with a tree, a check for contrast and keyboard issues, and a simulator for colour deficiencies. <strong>Safari</strong> has the Accessibility Inspector. <a class="figref" href="#f6-browser-tools"></a> lists the questions each can answer.
+</p>
+<figure class="diagram" id="f6-browser-tools">
+  <table class="stack">
+    <thead><tr><th>Question</th><th>Where to look</th></tr></thead>
+    <tbody>
+      <tr><td>What is this element's role, name and state?</td><td>DevTools Elements, Accessibility pane (computed properties)</td></tr>
+      <tr><td>Why is this button unnamed?</td><td>The same pane shows how the name was computed and from which source</td></tr>
+      <tr><td>Is this text readable?</td><td>Colour picker contrast ratio, or the Lighthouse and axe results</td></tr>
+      <tr><td>What does it look like with colour blindness or blurred vision?</td><td>Rendering panel, "Emulate vision deficiencies"</td></tr>
+      <tr><td>Does it respect reduced motion, dark mode, more contrast?</td><td>Rendering panel media feature emulation (used by the media-preferences script)</td></tr>
+      <tr><td>Where is the focus now?</td><td>Console expression <code>document.activeElement</code> as a live expression, or the focus highlight</td></tr>
+      <tr><td>What order does Tab take?</td><td>Press Tab through the page. Some tools draw the order overlay (VERIFY)</td></tr>
+      <tr><td>Does it reflow at 400%?</td><td>Responsive mode at 320 pixels, and browser zoom to 400%</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Questions about accessibility and the browser tool that answers each</figcaption>
+</figure>
+
+<h3 id="s6-limits">What automation catches and what only a human can find</h3>
+<p>
+  Automated tools are fast and consistent, and they can only check rules that a program can decide. Estimates of how much of WCAG they cover vary with the method: studies by government audit teams found that automated tools alone detect roughly 30 to 40 percent of the problems on a typical page, and Deque's analysis of audit data reports a higher share of issues <em>by count</em> (VERIFY the current numbers) because a few easy rules, such as low contrast, make up a lot of the occurrences. The honest summary: <strong>about a third to a half</strong>, and never all. <a class="figref" href="#f6-automation"></a> sorts the common problems by who can find them.
+</p>
+<figure class="diagram" id="f6-automation">
+  <table class="stack">
+    <thead><tr><th>Automated tools reliably catch</th><th>Only manual testing catches</th></tr></thead>
+    <tbody>
+      <tr><td>Missing alt attribute</td><td>Whether the alt text is accurate and useful</td></tr>
+      <tr><td>Missing form label or accessible name on a control</td><td>Whether the name makes sense, and matches the visible text</td></tr>
+      <tr><td>Low text contrast on solid backgrounds</td><td>Contrast over images and gradients, in hover and focus states, in dark mode</td></tr>
+      <tr><td>Invalid or misspelled ARIA, duplicate ids, missing required ARIA</td><td>Whether the right pattern is used, and whether it is announced correctly</td></tr>
+      <tr><td>Missing <code>lang</code> and page title</td><td>Whether the title is unique and describes the page</td></tr>
+      <tr><td>Heading level skips, empty links and buttons</td><td>Whether the heading outline makes sense, whether link text means something</td></tr>
+      <tr><td>Positive <code>tabindex</code>, small target sizes</td><td>Whether focus order is logical, and whether any keyboard trap exists</td></tr>
+      <tr><td>Whether a focus indicator is defined (sometimes)</td><td>Whether it is visible enough, and not hidden by a sticky header</td></tr>
+      <tr><td>(Nothing)</td><td>Whether a custom widget works by keyboard and screen reader, whether dynamic changes are announced, whether the reading order is right, captions and transcripts, plain language, consistent behaviour</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What automated tools reliably catch, and what only a person can judge</figcaption>
+</figure>
+<p>
+  The script is a small checker of about a dozen rules, built to show the gap. It scanned two pages. The inaccessible one had <strong>14 automated findings</strong>: no <code>lang</code>, no title, an image without alt, an alt text that is a file name, two clickable non-interactive elements, a positive tabindex, low contrast, two small targets, a "click here" link, duplicate ids, a heading level that started wrong and an unnamed icon button. The accessible one had <strong>none</strong>. But the same inaccessible page also contained problems that the checker did <em>not</em> report: <code>outline: none</code> that removes every focus indicator, an input labelled only by a placeholder (a name was computed from it, so the rule passed), a banner image whose alt text, if present, nobody checked, and a div that looks like a newsletter sign-up and can take focus for no reason. And the clean page still needs a human to ask whether the banner alt is accurate, whether the skip link appears on focus, and whether the page works at 400% zoom and with a screen reader.
+</p>
+<pre><code class="language-javascript" data-src="06-accessibility/mini-audit.js"></code></pre>
+<p>
+  So the rule is: <strong>use tools for breadth and regression, and people for depth</strong>. Run automated checks on every pull request. Run a keyboard pass and a screen reader pass on every new component and every important flow. Involve disabled users in testing, because they find problems that no checklist predicts. And never report "100 on Lighthouse" as "accessible".
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What accessibility tools do you use, and what do they miss?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I use layers: lint rules in the editor, axe in unit and browser tests, Storybook checks per component state, Lighthouse and a browser extension for pages, and manual keyboard and screen reader passes. Automation catches only part of the problems.</p>
+<ul>
+  <li><strong>Editor and CI:</strong> <code>eslint-plugin-jsx-a11y</code>, <code>jest-axe</code> for rendered components, Playwright with axe for real pages, and the Storybook addon for states.</li>
+  <li><strong>Page scanners:</strong> Lighthouse, axe DevTools, WAVE and Accessibility Insights for guided manual checks.</li>
+  <li><strong>Browser tools:</strong> the accessibility tree and contrast picker, and emulation of vision deficiencies and media preferences.</li>
+  <li><strong>What they miss:</strong> whether alt text is accurate, whether focus order makes sense, whether a custom widget works with the keyboard and a screen reader, and whether announcements are right. Estimates are that automation finds roughly a third to a half of issues.</li>
+</ul>
+<p><strong>Evidence.</strong> My small checker found 14 problems on a bad page and none on the good one, yet the bad page also had no focus styles and a placeholder-only input that the rules passed.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is a Lighthouse score of 100 enough? (No. It covers only the automatable rules, and says nothing about keyboard or screen reader use.)</li>
+  <li>Why does jsdom miss contrast? (No layout engine or real styles, so use a real browser for those rules.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How would you add accessibility tests to a CI pipeline?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Fail the build on new violations at several layers, and add behaviour tests for custom widgets, since scanners cannot test them.</p>
+<ul>
+  <li><strong>Lint:</strong> <code>eslint-plugin-jsx-a11y</code> with warnings as errors.</li>
+  <li><strong>Unit:</strong> <code>jest-axe</code> on rendered components, with Testing Library queries by role and name.</li>
+  <li><strong>Components:</strong> the Storybook addon and test runner, with stories for error, empty, disabled and long-text states.</li>
+  <li><strong>End to end:</strong> Playwright with axe on key pages and states, tagged to WCAG 2.2 AA, plus scripted keyboard tests: Tab order, dialog open, trap, Escape and focus return.</li>
+  <li><strong>Existing debt:</strong> start with a baseline of known violations, fail only on new ones, and reduce the baseline over time.</li>
+  <li><strong>Reports:</strong> annotate pull requests with the rule, element and fix, so developers learn.</li>
+</ul>
+<p><strong>Not in CI.</strong> Screen reader passes and usability testing with disabled users happen on a schedule and before launches.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you avoid flaky tests? (Test stable states, wait for UI events, and ignore known third-party violations with documented exceptions.)</li>
+  <li>What about performance of the checks? (Run the full browser suite on key pages, and the cheap checks on every commit.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. Automated versus manual testing: what can each find, and how do you split the work?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Automation finds rule violations quickly and repeatedly: missing alt and labels, low contrast on solid colours, invalid ARIA, missing lang and title. People find the rest: meaning, order, behaviour and how it feels with assistive technology.</p>
+<ul>
+  <li><strong>Automated strengths:</strong> speed, consistency, catching regressions on every commit, wide coverage across many pages.</li>
+  <li><strong>Automated limits:</strong> cannot judge whether alt text is accurate, whether focus order is logical, whether a widget works by keyboard, whether announcements are right, or whether content is understandable.</li>
+  <li><strong>Manual checks:</strong> keyboard-only run, screen reader pass on key flows, 400% zoom and text spacing, reduced motion and dark mode, and review of content (alt text, link text, plain language).</li>
+  <li><strong>Split:</strong> automation on every pull request, a manual keyboard check for each new component, a screen reader pass for each major flow before release, and a periodic expert audit with disabled users.</li>
+</ul>
+<p><strong>Why both.</strong> A page can pass every automated rule and still be unusable. And an audit can find every problem once, and miss the next regression.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Who should do manual testing? (Developers for the keyboard pass, specialists for audits, and disabled users for real usability.)</li>
+  <li>What share can tools find? (Roughly a third to a half of the problems, depending on how they are counted.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 6.8 -->
+<h2 id="s6-fix">How to fix accessibility: auditing and remediation</h2>
+<p class="overview">Finding a problem is half the job. This topic gives a step-by-step audit process, a way to prioritise by severity and user impact, a before-and-after catalog for the most common failures, how to build accessibility into a design system and a CI pipeline, how a team keeps it fixed, and what an accessibility statement says.</p>
+
+<h3 id="s6-audit-process">A step-by-step audit process</h3>
+<p>
+  An audit is a structured review of a product against WCAG, with an output a team can act on. <a class="figref" href="#f6-audit-flow"></a> shows the steps. The important decisions are made early: <strong>scope</strong> (which sites, apps and flows), <strong>the standard</strong> (WCAG 2.2 AA is the usual choice), and <strong>the sample</strong> (pages and states that represent every template and component, not only the home page).
+</p>
+<figure class="diagram" id="f6-audit-flow">
+  <pre class="mermaid">
+flowchart TB
+  A["1 Set scope, standard and sample"] -->|"then"| B["2 Run automated scans"]
+  B -->|"then"| C["3 Manual tests: keyboard, zoom, screen reader"]
+  C -->|"then"| D["4 Record each issue with evidence"]
+  D -->|"then"| E["5 Prioritise by severity and impact"]
+  E -->|"then"| F["6 Fix, starting with shared components"]
+  F -->|"then"| G["7 Retest and add regression tests"]
+  G -->|"then"| H["8 Publish a statement and repeat"]
+  </pre>
+  <figcaption>The accessibility audit and remediation process, from scope to retest</figcaption>
+  <p class="credit">Concept: the evaluation approach of the W3C WAI "Website Accessibility Conformance Evaluation Methodology" (WCAG-EM). Redrawn from scratch, no image copied.</p>
+</figure>
+<figure class="diagram" id="f6-audit-steps">
+  <table class="stack">
+    <thead><tr><th>Step</th><th>What you do</th><th>Output</th></tr></thead>
+    <tbody>
+      <tr><td>1. Scope and sample</td><td>List templates, key user journeys (sign-up, search, checkout, support), components and states. Choose the standard and the browsers and assistive technology to support</td><td>A test plan</td></tr>
+      <tr><td>2. Automated scans</td><td>axe, Lighthouse and a linter across the sample. Triage false positives</td><td>A list of violations</td></tr>
+      <tr><td>3. Manual tests</td><td>Keyboard only, then a screen reader pass, then 400% zoom, text spacing, reduced motion, dark and forced colours</td><td>Issues the tools cannot find</td></tr>
+      <tr><td>4. Record</td><td>For each issue: WCAG criterion, page and element, steps to reproduce, who it affects, screenshot or recording, and a suggested fix</td><td>A backlog of reproducible issues</td></tr>
+      <tr><td>5. Prioritise</td><td>Rate severity and reach (next subtopic). Group by root cause</td><td>An ordered plan</td></tr>
+      <tr><td>6. Fix</td><td>Fix the shared component once, and everything that uses it improves. Then page-specific issues</td><td>Pull requests with tests</td></tr>
+      <tr><td>7. Retest</td><td>Repeat the failing manual tests. Add an automated or scripted test so it cannot return</td><td>Closed issues and new tests</td></tr>
+      <tr><td>8. Report and repeat</td><td>Publish the accessibility statement, set a schedule for repeat audits, and a channel for feedback</td><td>A statement and a cadence</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The steps of an accessibility audit and the output of each</figcaption>
+</figure>
+
+<h3 id="s6-priority">Prioritising by severity and user impact</h3>
+<p>
+  A real audit finds hundreds of issues, and the team cannot fix them all at once. Rank them by <strong>severity</strong> (what the failure does to a user who meets it) and <strong>reach</strong> (how many users and how central the flow is). A blocked checkout for keyboard users matters far more than a missing alt text on an old blog image, even though both are "violations". <a class="figref" href="#f6-priority"></a> gives a simple scale.
+</p>
+<figure class="diagram" id="f6-priority">
+  <table class="stack">
+    <thead><tr><th>Severity</th><th>Meaning</th><th>Examples</th><th>Action</th></tr></thead>
+    <tbody>
+      <tr><td>Blocker</td><td>A user cannot complete a task at all</td><td>Keyboard trap, a checkout button that is a div, no label on a payment field, a CAPTCHA with no alternative</td><td>Fix now. Treat like a production bug</td></tr>
+      <tr><td>Serious</td><td>The task is possible only with great effort or a workaround</td><td>No focus indicator, a dialog that loses focus, errors not announced, contrast 2 to 1 on body text</td><td>Fix in the next release</td></tr>
+      <tr><td>Moderate</td><td>Causes confusion or extra effort</td><td>Skipped heading levels, vague link text, small targets, missing landmarks</td><td>Plan within a quarter</td></tr>
+      <tr><td>Minor</td><td>A small annoyance or a best-practice miss</td><td>Redundant <code>role</code>, a missing <code>title</code> on an iframe that has a label, a decorative image with alt text</td><td>Fix with related work</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A four-level severity scale for accessibility issues</figcaption>
+</figure>
+<p>
+  Then weigh the <strong>reach</strong>: a problem in the header or in a shared component affects every page, and one in the checkout flow affects revenue and legal risk. Order the work as: blockers on key journeys, then serious issues in shared components (one fix, many pages), then the rest by reach. <strong>Group by root cause</strong>: forty "missing label" findings may be three components, and three fixes close them all.
+</p>
+
+<h3 id="s6-catalog">A before and after fix catalog</h3>
+<p>
+  A small set of failures accounts for most of what audits find (the WebAIM Million survey of home pages lists the same few categories every year: low contrast, missing alt, missing form labels, empty links, empty buttons and missing document language, VERIFY the current list). <a class="figref" href="#f6-catalog"></a> shows the most common ones with the fix, and the two files below hold a page that has these problems and the same page repaired. The mini-checker reported 14 findings on the first and none on the second.
+</p>
+<figure class="diagram" id="f6-catalog">
+  <table class="stack">
+    <thead><tr><th>Failure</th><th>Before</th><th>After</th><th>Who benefits</th></tr></thead>
+    <tbody>
+      <tr><td>Missing alt text</td><td><code>&lt;img src="banner.jpg"&gt;</code></td><td><code>&lt;img src="banner.jpg" alt="Sale banner: up to 40% off trail shoes until August 31"&gt;</code>, or <code>alt=""</code> if decorative</td><td>Screen reader users, slow connections</td></tr>
+      <tr><td>Low contrast</td><td><code>color: #999</code> on white (2.85 to 1)</td><td><code>color: #595959</code> (7 to 1)</td><td>Low vision, bright light, everyone</td></tr>
+      <tr><td>Unlabelled input</td><td><code>&lt;input placeholder="Your email"&gt;</code></td><td><code>&lt;label&gt;Your email &lt;input type="email" autocomplete="email"&gt;&lt;/label&gt;</code></td><td>Screen reader, voice control, cognitive</td></tr>
+      <tr><td>Div as a button</td><td><code>&lt;div onclick="buy()"&gt;Buy now&lt;/div&gt;</code></td><td><code>&lt;button type="button" onclick="buy()"&gt;Buy now&lt;/button&gt;</code></td><td>Keyboard, switch, voice, screen reader</td></tr>
+      <tr><td>Missing focus style</td><td><code>button { outline: none }</code></td><td><code>:focus-visible { outline: 3px solid #0b57d0; outline-offset: 2px }</code></td><td>Keyboard users, low vision</td></tr>
+      <tr><td>Icon-only button without a name</td><td><code>&lt;button&gt;&lt;svg/&gt;&lt;/button&gt;</code></td><td><code>&lt;button aria-label="Close banner"&gt;&lt;svg aria-hidden="true"/&gt;&lt;/button&gt;</code></td><td>Screen reader, voice control</td></tr>
+      <tr><td>Vague link text</td><td><code>&lt;a href="/sale"&gt;Click here&lt;/a&gt;</code></td><td><code>&lt;a href="/sale"&gt;See all sale items&lt;/a&gt;</code></td><td>Screen reader link lists, everyone</td></tr>
+      <tr><td>Keyboard trap or missing escape</td><td>Custom widget that swallows Tab, dialog with no Escape</td><td>Native <code>&lt;dialog&gt;</code>, or inert plus an Escape handler</td><td>Keyboard users</td></tr>
+      <tr><td>Missing page title and language</td><td><code>&lt;html&gt;</code> with no <code>lang</code>, no <code>&lt;title&gt;</code></td><td><code>&lt;html lang="en"&gt;</code>, <code>&lt;title&gt;Summer sale - Shop&lt;/title&gt;</code></td><td>Screen reader (voice and context), tabs, history</td></tr>
+      <tr><td>Tiny targets</td><td>14 by 14 pixel close button</td><td><code>min-width: 44px; min-height: 44px</code></td><td>Motor, touch, everyone</td></tr>
+      <tr><td>Skipped headings</td><td><code>h3</code> then <code>h1</code></td><td>One <code>h1</code>, then <code>h2</code>, then <code>h3</code></td><td>Screen reader outline navigation</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The most common accessibility failures with a before and an after for each</figcaption>
+</figure>
+<pre><code class="language-html" data-src="06-accessibility/bad-page.html"></code></pre>
+<pre><code class="language-html" data-src="06-accessibility/good-page.html"></code></pre>
+<p>
+  Notice what changed for assistive technology users, not only for the checker. The repaired page has a language and a title that are read when the page opens, a skip link, a landmark structure, a heading outline, a named image, a real button and a labelled input that voice control can say aloud, and a visible focus ring. The inaccessible one is the same text on the screen, and one undifferentiated block to a screen reader.
+</p>
+
+<h3 id="s6-design-system">Building accessibility into the design system</h3>
+<p>
+  The highest-leverage remediation is not fixing pages but fixing the <strong>components and tokens</strong> that pages are made of. If the design system's button, dialog, tabs, menu, combobox and form field are accessible by construction, every product that uses them is accessible by default, and every fix reaches everything at once. <a class="figref" href="#f6-design-system"></a> lists what to build in.
+</p>
+<figure class="diagram" id="f6-design-system">
+  <table class="stack">
+    <thead><tr><th>Layer</th><th>Accessibility built in</th></tr></thead>
+    <tbody>
+      <tr><td>Design tokens</td><td>Colour pairs checked for contrast (text, borders, focus ring, disabled, error) in light, dark and high-contrast themes. Minimum target sizes and spacing. Motion durations with a reduced-motion value</td></tr>
+      <tr><td>Foundation components</td><td>Buttons and links as native elements. Visible focus on every interactive component. A visually-hidden utility. A live-region announcer. A focus-management helper</td></tr>
+      <tr><td>Form components</td><td>Label, hint and error always wired together by ids. Required and invalid states. Fieldset and legend for groups. Autocomplete attributes</td></tr>
+      <tr><td>Complex widgets</td><td>Dialog, menu, tabs, combobox, tooltip, accordion and date picker following the Authoring Practices patterns, with keyboard behaviour documented and tested</td></tr>
+      <tr><td>Documentation</td><td>For each component: the keyboard keys, the roles and states, how to name it, do and do not examples, and a note on testing with a screen reader</td></tr>
+      <tr><td>Tests and tooling</td><td>Automated checks in every story, keyboard tests for every widget, and a lint rule set that app teams inherit</td></tr>
+      <tr><td>Governance</td><td>A named owner, a process for accessibility bugs with severity and a response time, and a release note when behaviour changes</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What an accessible design system includes at each layer</figcaption>
+</figure>
+<p>
+  Two practical choices. <strong>Build or adopt:</strong> a headless library (Radix, React Aria, Angular CDK) gives tested behaviour and lets you own the styling, which is usually safer than writing a combobox yourself. <strong>Constrain:</strong> a component that makes the inaccessible choice impossible (a button that requires an accessible name, an input that cannot render without a label) prevents more bugs than documentation does.
+</p>
+
+<h3 id="s6-ci-process">CI checks and team process</h3>
+<p>
+  Accessibility decays when nobody watches it. Three habits keep it fixed. <strong>Automate the checks</strong> (the earlier subtopics): lint, unit, browser and Storybook checks that fail the build. <strong>Put it in the definition of done</strong>: a story or ticket is not done until its keyboard behaviour works, its names and states are correct, contrast is checked, it works at 400% zoom, and it has passed the automated checks, with a screen reader pass for new patterns. And <strong>add it to each stage of the workflow</strong>: design reviews check colour, focus and states, code reviews check semantics and names, QA runs the keyboard and screen reader pass, and release notes mention behaviour changes. The workflow file below runs lint, unit and end-to-end accessibility checks on every pull request.
+</p>
+<pre><code class="language-yaml" data-src="06-accessibility/a11y-ci.yml"></code></pre>
+<figure class="diagram" id="f6-dod">
+  <table class="stack">
+    <thead><tr><th>Stage</th><th>Accessibility check</th></tr></thead>
+    <tbody>
+      <tr><td>Design review</td><td>Contrast tokens used. Focus, hover, error, disabled and empty states designed. Works without colour, hover and drag. Targets large enough. Reading and focus order described</td></tr>
+      <tr><td>Code review</td><td>Native elements used. Names, roles and states right. Labels wired. No positive tabindex. Focus managed for dialogs and routes. Alt text decided for each image</td></tr>
+      <tr><td>Definition of done</td><td>Keyboard-only pass. Visible focus. Automated checks green. 400% zoom and text spacing. Reduced motion respected. Screen reader pass for new patterns. Documented in the design system</td></tr>
+      <tr><td>Release</td><td>Regression tests for fixed issues. Accessibility statement updated. Known issues listed with dates</td></tr>
+      <tr><td>After release</td><td>Feedback channel monitored. Issues triaged by severity. Periodic expert audit and testing with disabled users</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Accessibility checks at each stage of a team's workflow, forming a definition of done</figcaption>
+</figure>
+<p>
+  Treat legacy debt like security debt: <strong>freeze it</strong> (no new violations), <strong>measure it</strong> (a count by severity on a dashboard) and <strong>burn it down</strong> with a funded plan, starting with shared components and key journeys. Train the team: a one-hour session on keyboard testing and a screen reader changes more behaviour than a document. And make it someone's job, with champions in each team, since a responsibility held by everyone is held by no one.
+</p>
+
+<h3 id="s6-statement">The accessibility statement</h3>
+<p>
+  An <strong>accessibility statement</strong> is a public page that tells users how accessible your product is, what is known to be missing, and how to get help. It is required in some places (for public sector bodies in the EU, by the Web Accessibility Directive, VERIFY) and good practice elsewhere, because it builds trust and gives users a way to report barriers. A related document for buyers is the <strong>Accessibility Conformance Report</strong>, produced with the VPAT template, which lists how the product meets each criterion. <a class="figref" href="#f6-statement"></a> lists what a statement contains.
+</p>
+<figure class="diagram" id="f6-statement">
+  <table class="stack">
+    <thead><tr><th>Part</th><th>Content</th></tr></thead>
+    <tbody>
+      <tr><td>Commitment</td><td>A short, plain statement that you aim to meet WCAG 2.2 level AA, and that accessibility is ongoing work</td></tr>
+      <tr><td>Conformance status</td><td>Fully, partially or not conforming, with the date and the method of the last evaluation (self-assessment, audit by a third party)</td></tr>
+      <tr><td>Known limitations</td><td>The parts that do not yet meet the standard, with the workaround and a target date, for example "PDF invoices from 2019 are not tagged"</td></tr>
+      <tr><td>Supported technology</td><td>Browsers and assistive technology the product is tested with</td></tr>
+      <tr><td>Feedback and contact</td><td>An email address or a form, a named response time, and an alternative way to get the information or service</td></tr>
+      <tr><td>Enforcement or escalation</td><td>Where to complain if the response is not satisfactory, where the law requires it</td></tr>
+      <tr><td>Date</td><td>When it was published and last reviewed</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The parts of an accessibility statement</figcaption>
+</figure>
+<p>
+  Be honest and specific. A statement that claims full conformance but is wrong creates legal and trust problems, and a statement that lists known gaps with dates shows good faith. Keep the page itself accessible, and treat messages sent to the feedback address as bug reports with severity and an owner.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. How would you audit a website for accessibility and decide what to fix first?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Define scope, standard and sample, scan automatically, test manually, record reproducible issues, rank them by severity and reach, fix shared components first, retest and add regression tests.</p>
+<ol>
+  <li><strong>Scope:</strong> WCAG 2.2 AA, with a sample of every template, key journeys and component states.</li>
+  <li><strong>Automated:</strong> axe, Lighthouse and lint across the sample.</li>
+  <li><strong>Manual:</strong> keyboard only, screen reader pass, 400% zoom, text spacing, reduced motion and dark mode.</li>
+  <li><strong>Record:</strong> criterion, element, steps, who is affected, evidence and a suggested fix.</li>
+  <li><strong>Prioritise:</strong> blockers (a task cannot be completed) first, then serious, moderate and minor. Weigh reach: shared components and key flows such as checkout come first. Group by root cause.</li>
+  <li><strong>Fix and retest</strong> with an automated or scripted test, so the issue cannot return.</li>
+  <li><strong>Publish</strong> an accessibility statement and schedule the next audit.</li>
+</ol>
+<p><strong>Why shared components first.</strong> One fix to a button or a form field closes many findings across every page that uses it.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you handle a huge backlog? (Freeze new violations, fix blockers, then burn down by severity with a funded plan.)</li>
+  <li>Who should be in the audit? (Developers and designers, an accessibility specialist and, ideally, disabled users.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What are the most common accessibility failures, and how do you fix them?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Low contrast, missing alt text, unlabelled form fields, div buttons, no visible focus, unnamed icon buttons, vague links, and missing language and title.</p>
+<ul>
+  <li><strong>Missing alt:</strong> add accurate alt text, or <code>alt=""</code> for decoration.</li>
+  <li><strong>Low contrast:</strong> use tokens that pass 4.5 to 1 for text and 3 to 1 for borders and icons.</li>
+  <li><strong>Unlabelled inputs:</strong> a real <code>label for</code>, not a placeholder.</li>
+  <li><strong>Div buttons:</strong> use <code>button</code>.</li>
+  <li><strong>No focus style:</strong> <code>:focus-visible</code> with an outline of 3 to 1 contrast.</li>
+  <li><strong>Unnamed icon buttons:</strong> <code>aria-label</code> on the button, <code>aria-hidden</code> on the icon.</li>
+  <li><strong>Vague links:</strong> text that makes sense out of context.</li>
+  <li><strong>Keyboard traps:</strong> let Tab move on, use native dialog.</li>
+  <li><strong>Language and title:</strong> <code>lang</code> and a unique title.</li>
+</ul>
+<p><strong>Evidence.</strong> My small checker found 14 of these problems on a bad page and none on the repaired one. The repaired page also gained structure that the checker cannot score: landmarks, a heading outline, a skip link and a visible focus ring.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Which ones does automation catch? (Alt, labels, contrast on solid colours, names, language and title. Not focus order, traps or meaning.)</li>
+  <li>Which fix is hardest? (Custom widgets and focus management, which need design, code and testing.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you build accessibility into a design system and a team's process?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Make the shared parts accessible by construction, test them automatically, document their keyboard behaviour, and put accessibility into reviews and the definition of done.</p>
+<ul>
+  <li><strong>Tokens:</strong> checked contrast pairs for light, dark and high-contrast themes, target sizes, and reduced-motion durations.</li>
+  <li><strong>Components:</strong> native elements, visible focus, labelled form fields, and widgets that follow the Authoring Practices patterns, ideally on a tested headless library.</li>
+  <li><strong>Constraints:</strong> components that cannot render without a label or a name.</li>
+  <li><strong>Docs and tests:</strong> keys, roles and states for each component, and automated and keyboard tests in every story.</li>
+  <li><strong>Process:</strong> design review for colour, focus and states, code review for semantics, a definition of done with keyboard and zoom checks, regression tests, and a named owner and champions.</li>
+</ul>
+<p><strong>Result.</strong> A fix to one shared component reaches every product, and new features inherit accessibility instead of reinventing it.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Build or buy the widgets? (Adopt a headless library for complex ones and own the styling. Writing a combobox from scratch is rarely worth it.)</li>
+  <li>How do you measure progress? (Violations by severity over time, share of components with keyboard tests, and time to fix reported issues.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. What is an accessibility statement, and how do you handle legacy debt honestly?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A public page that says how accessible the product is, what is known to be missing, and how to report problems or get help. It builds trust and gives users a way to reach you.</p>
+<ul>
+  <li><strong>Contents:</strong> the commitment (WCAG 2.2 AA), the conformance status and date, known limitations with workarounds and target dates, supported browsers and assistive technology, a contact and a response time, and where to escalate if needed.</li>
+  <li><strong>Related:</strong> an Accessibility Conformance Report, written with the VPAT template, for buyers.</li>
+  <li><strong>Honesty:</strong> never claim full conformance without evidence. A list of gaps with dates shows good faith.</li>
+  <li><strong>Feedback:</strong> treat messages as bug reports with severity and an owner.</li>
+</ul>
+<p><strong>Legacy debt.</strong> Freeze it so that no new violations are added, measure it by severity, and burn it down with a funded plan that starts with blockers, shared components and key journeys. Offer an alternative route (a phone number, an accessible document) for gaps that remain.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is a statement a legal shield? (No. It does not replace conformance, though honest statements and plans matter if a complaint arises.)</li>
+  <li>How often to update? (After each audit and major release, and at least yearly.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 6.9 -->
+<h2 id="s6-interview">Accessibility in the system design interview</h2>
+<p class="overview">In the interview, accessibility is a few sentences you can add to any frontend design, and a detailed design when asked to build an accessible component. This topic shows how to add it to any answer, works through an accessible autocomplete, covers how modals and data tables apply the same ideas, links accessibility to the other chapters, and ends with a one-page checklist.</p>
+
+<h3 id="s6-add">Adding accessibility to any design answer</h3>
+<p>
+  Treat accessibility like performance and security: a standing part of every design. Name it early, show where it lives in the architecture, and give one concrete example. <a class="figref" href="#f6-add"></a> gives a one-minute and a five-minute version.
+</p>
+<figure class="diagram" id="f6-add">
+  <table class="stack">
+    <thead><tr><th>Part</th><th>One-minute version</th><th>Five-minute version adds</th></tr></thead>
+    <tbody>
+      <tr><td>Standard</td><td>"I would target WCAG 2.2 level AA"</td><td>Laws that apply (ADA, European Accessibility Act), and a conformance report</td></tr>
+      <tr><td>Foundation</td><td>"Semantic HTML first, ARIA only where HTML has no element"</td><td>Landmarks, headings, accessible names, forms wired with labels and errors</td></tr>
+      <tr><td>Interaction</td><td>"Everything works by keyboard, with visible focus"</td><td>Tab order, roving tabindex, skip link, key patterns for each widget</td></tr>
+      <tr><td>Dynamic UI</td><td>"Focus and announcements managed on route changes, dialogs and updates"</td><td>Route focus and title, live region service, native dialog, error summary</td></tr>
+      <tr><td>Visual design</td><td>"Contrast and sizes come from tokens that are checked once"</td><td>Zoom to 400%, reduced motion, dark mode, forced colours, target sizes</td></tr>
+      <tr><td>Platform</td><td>"An accessible component library, so every team inherits it"</td><td>Headless primitives, documented keys, stories for every state</td></tr>
+      <tr><td>Verification</td><td>"Lint and axe in CI, plus keyboard and screen reader testing"</td><td>Regression tests, audits with disabled users, an accessibility statement</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Adding accessibility to a design answer, at two lengths</figcaption>
+</figure>
+<p>
+  Make it specific to the system. For a feed: infinite scroll needs a load-more alternative and announced counts. For a dashboard: charts need text alternatives and a data table, and colour must not carry meaning alone. For a chat app: new messages need a polite live region without stealing focus. For checkout: errors linked to fields, no cognitive tests for authentication, and large targets. A specific example in each answer shows experience.
+</p>
+
+<h3 id="s6-worked">Worked example: an accessible autocomplete (combobox)</h3>
+<p>
+  <strong>Prompt.</strong> "Design an autocomplete for city search that works for everyone." It is a good example because it combines nearly every topic in the chapter: a text field with a label, a popup list, keyboard navigation that does not leave the input, state in ARIA and announcements. The pattern is the WAI-ARIA Authoring Practices <em>combobox with a listbox popup</em>. <a class="figref" href="#f6-combobox-contract"></a> is its contract.
+</p>
+<figure class="diagram" id="f6-combobox-contract">
+  <table class="stack">
+    <thead><tr><th>Part</th><th>Role or attribute</th><th>Behaviour</th></tr></thead>
+    <tbody>
+      <tr><td>Input</td><td><code>role="combobox"</code>, a <code>&lt;label&gt;</code>, <code>aria-autocomplete="list"</code>, <code>aria-controls</code> pointing at the list</td><td>Real text input. DOM focus never leaves it</td></tr>
+      <tr><td>Open state</td><td><code>aria-expanded</code> true or false</td><td>True while the list is shown</td></tr>
+      <tr><td>List</td><td><code>role="listbox"</code>, items <code>role="option"</code> with ids</td><td>Rendered when there are suggestions</td></tr>
+      <tr><td>Highlighted option</td><td><code>aria-activedescendant</code> on the input, <code>aria-selected="true"</code> on the option</td><td>The screen reader announces the option while focus stays in the input</td></tr>
+      <tr><td>Down and Up arrow</td><td>Keys</td><td>Open the list if closed, and move the highlight, wrapping at the ends</td></tr>
+      <tr><td>Enter</td><td>Key</td><td>Choose the highlighted option, fill the input, close the list</td></tr>
+      <tr><td>Escape</td><td>Key</td><td>Close the list. If already closed, clear the input</td></tr>
+      <tr><td>Result count</td><td>A polite live region (<code>role="status"</code>)</td><td>"2 suggestions available. Use up and down arrows." Typing is not interrupted</td></tr>
+      <tr><td>Mouse and touch</td><td>Pointer events on options</td><td>Click chooses and returns focus to the input</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The contract of an accessible combobox: roles, state and keyboard behaviour</figcaption>
+  <p class="credit">Concept: the "Combobox with listbox popup" pattern in the W3C ARIA Authoring Practices Guide. Redrawn from scratch as a new table, nothing copied.</p>
+</figure>
+<p>
+  The component below is about forty lines of plain JavaScript. The test drives it with the keyboard only and prints the state after each key. After typing "ch" the list opened (<code>aria-expanded</code> true) with two suggestions and the live region said so. Down arrow highlighted Chennai, Down again highlighted Chandigarh, Up went back to Chennai, and focus stayed in the input throughout. Escape closed the list. Reopening with the arrows and pressing Enter filled "Chandigarh" into the input and announced "Chandigarh selected". The browser's accessibility tree exposed the field as a <strong>combobox named "City"</strong> with a listbox popup, which is what a screen reader reads.
+</p>
+<pre><code class="language-javascript" data-src="06-accessibility/combobox.js"></code></pre>
+<pre><code class="language-javascript" data-src="06-accessibility/combobox-test.js"></code></pre>
+<p>
+  <strong>What to say about the design around it.</strong> Debounce the suggestion requests and cancel outdated ones (Chapter 4 and Chapter 5 cover request handling), and announce the count after the results arrive, not on every key. Limit the list length and make it scrollable, keeping the highlighted option in view. Provide an empty-state message. Support free text if values outside the list are allowed. Make the touch target of each option at least 44 pixels. Keep the contrast of the highlight at 3 to 1 against the list, and never show the highlight only by colour. And say that you would use a tested headless combobox (React Aria, Downshift, Angular CDK) in production, because screen readers differ in how they handle <code>aria-activedescendant</code> (VERIFY), and library maintainers test the combinations.
+</p>
+<p>
+  The same method applies to the other two components people ask for. For a <strong>modal</strong>, use the native <code>&lt;dialog&gt;</code>: focus in, trap, Escape, return focus and a name (<a class="secref" href="#s6-modal"></a>). For a <strong>data table</strong>: real <code>table</code>, <code>caption</code>, <code>th</code> with <code>scope</code>, sort buttons in the headers with <code>aria-sort</code>, a polite announcement of the sort result, a keyboard-reachable scroll region for wide tables, row selection with real checkboxes and an announced count, and pagination links with unique titles (<a class="secref" href="#s6-tables"></a>). Use <code>role="grid"</code> only if you build a spreadsheet-like widget with arrow-key cell navigation.
+</p>
+
+<h3 id="s6-ties">Ties to the other chapters</h3>
+<p>
+  Accessibility connects to the rest of the design, and naming those connections shows breadth (<a class="figref" href="#f6-ties"></a>).
+</p>
+<figure class="diagram" id="f6-ties">
+  <table class="stack">
+    <thead><tr><th>Chapter</th><th>Connection to accessibility</th></tr></thead>
+    <tbody>
+      <tr><td>Performance (Chapter 3)</td><td>Users of assistive technology are often on slower devices and connections. Layout shift moves the focus target, and long tasks delay keyboard response (INP). Lazy loading needs alt text and sizes in the markup, and infinite scroll needs a keyboard alternative. A lighter page is easier for screen readers to traverse</td></tr>
+      <tr><td>Security (Chapter 2)</td><td>CAPTCHA and multi-factor flows can lock people out, so offer alternatives and follow the WCAG 2.2 authentication rules (allow paste and password managers). A Content Security Policy must not break assistive scripts. Do not disable user zoom or text selection for "protection"</td></tr>
+      <tr><td>Networking and caching (Chapters 1 and 4)</td><td>Offline and slow networks matter most to people who depend on the web. Cached error pages and offline fallbacks need to be accessible too. Server-sent live updates need polite announcements, with a way to pause them</td></tr>
+      <tr><td>State management (Chapter 4, topic on state)</td><td>Focus, the open dialog and the selected tab are UI state with accessibility consequences. Keep ARIA state attributes derived from the same state as the visuals so they cannot disagree. Putting the filter in the URL helps everyone, including people who navigate by browser history</td></tr>
+      <tr><td>Logging and monitoring (Chapter 5)</td><td>Track client errors by assistive technology signals where privacy allows (keyboard-only flows, reduced-motion users), add accessibility regressions to release health, and write post-mortems for accessibility incidents as you would for outages. Never log what a screen reader user reads or says</td></tr>
+    </tbody>
+  </table>
+  <figcaption>How accessibility ties to the other chapters of the book</figcaption>
+</figure>
+
+<h3 id="s6-checklist">One-page accessibility checklist</h3>
+<p>
+  Run the list in <a class="figref" href="#f6-checklist"></a> over a design or a build. Each line is one decision you should be able to state.
+</p>
+<figure class="diagram" id="f6-checklist">
+  <table class="stack">
+    <thead><tr><th>Area</th><th>Check</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Standard</strong></td><td>WCAG 2.2 level AA as the target. Laws and markets known. A conformance report and an accessibility statement planned</td></tr>
+      <tr><td><strong>Structure</strong></td><td>Native elements. One <code>main</code>, named landmarks, one <code>h1</code> and ordered headings. <code>lang</code> and a unique <code>title</code> on every page</td></tr>
+      <tr><td><strong>Names and ARIA</strong></td><td>Every control has a name that includes its visible text. ARIA only where HTML cannot do it, with roles, states and keys all implemented. No <code>aria-hidden</code> on focusable content</td></tr>
+      <tr><td><strong>Keyboard</strong></td><td>All functions by keyboard. Logical order matching the visual one. No positive <code>tabindex</code>, no trap. Skip link. Visible <code>:focus-visible</code>. Roving tabindex for composite widgets</td></tr>
+      <tr><td><strong>Forms</strong></td><td>Labels, hints and linked errors. Required and invalid states. Error summary with focus. Fieldset for groups. <code>autocomplete</code> tokens. Paste allowed</td></tr>
+      <tr><td><strong>Focus and updates</strong></td><td>Title and focus on route change. Native dialog with focus return. Live regions created at start-up. Focus decided before removing elements. Alternatives to infinite scroll</td></tr>
+      <tr><td><strong>Visual</strong></td><td>Contrast 4.5 to 1 for text and 3 to 1 for UI parts, in every theme. Not colour alone. Reflow at 400%, text to 200%, text spacing. Targets 24 by 24 or more</td></tr>
+      <tr><td><strong>Media and motion</strong></td><td>Alt text decided for every image. Captions and transcripts. Nothing flashes more than three times a second. <code>prefers-reduced-motion</code>, dark mode and forced colours respected</td></tr>
+      <tr><td><strong>Tables and data</strong></td><td>Real table with caption, headers with scope, sort state announced. Charts with text or a data table</td></tr>
+      <tr><td><strong>Testing</strong></td><td>Lint, axe in unit, Storybook and browser tests. Scripted keyboard tests for widgets. Manual keyboard and screen reader passes. Testing with disabled users</td></tr>
+      <tr><td><strong>Process</strong></td><td>Accessible tokens and components in the design system. Accessibility in the definition of done. A baseline with no new violations. A feedback channel and an owner</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A one-page accessibility checklist for design and build</figcaption>
+</figure>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. How do you include accessibility in a frontend system design answer?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I name WCAG 2.2 AA as the target, then show where accessibility lives in the architecture: native HTML, an accessible component library, focus and live-region handling, tokens that guarantee contrast, and tests in CI plus manual passes.</p>
+<ul>
+  <li><strong>Foundation:</strong> semantic HTML first, ARIA only where HTML has no element. Landmarks, headings, labelled forms.</li>
+  <li><strong>Interaction:</strong> everything works by keyboard, with visible focus and a logical order.</li>
+  <li><strong>Dynamic UI:</strong> focus and title on route changes, native dialog, a live-region announcer, errors linked to fields.</li>
+  <li><strong>Visual:</strong> contrast, zoom and motion preferences from design tokens that are checked once.</li>
+  <li><strong>Platform:</strong> a documented, tested component library, so product teams inherit accessibility.</li>
+  <li><strong>Verification:</strong> lint and axe in CI, keyboard tests for widgets, screen reader passes, and an accessibility statement.</li>
+</ul>
+<p><strong>Make it specific.</strong> A feed needs a load-more alternative and announced counts. A dashboard needs a data table behind each chart. A chat needs a polite live region that does not steal focus.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What would you do first on a product with no accessibility work? (Keyboard and screen reader pass on the key journeys, fix blockers, then the shared components.)</li>
+  <li>How do you keep it from regressing? (CI checks, definition of done and a baseline that allows no new violations.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Design an accessible autocomplete or combobox.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Use the ARIA Authoring Practices combobox with a listbox popup: a labelled text input with <code>role="combobox"</code>, a list of options, and <code>aria-activedescendant</code> so that focus stays in the input.</p>
+<ul>
+  <li><strong>Roles and state:</strong> <code>aria-expanded</code>, <code>aria-controls</code>, <code>aria-autocomplete="list"</code> on the input, <code>role="listbox"</code> and <code>role="option"</code> with ids, <code>aria-selected</code> on the highlighted option.</li>
+  <li><strong>Keys:</strong> Down and Up open and move the highlight, Enter chooses, Escape closes (and clears when already closed), Tab leaves.</li>
+  <li><strong>Announcements:</strong> a polite live region says "2 suggestions available". Typing is never interrupted.</li>
+  <li><strong>Mouse and touch:</strong> clicking an option chooses it and returns focus to the input. Large targets.</li>
+  <li><strong>Robustness:</strong> debounce and cancel requests, an empty state, a scrollable list that keeps the highlight in view.</li>
+</ul>
+<p><strong>Evidence.</strong> My test drove it with the keyboard only: typing opened it, the arrows moved the highlight while focus stayed in the input, Escape closed it, Enter filled the value and the accessibility tree showed a combobox named "City" with a listbox popup.</p>
+<p><strong>In production.</strong> I would use a tested headless library, because screen readers differ in how they handle <code>aria-activedescendant</code>.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why aria-activedescendant instead of moving focus? (Focus stays in the text box, so typing continues, and the highlighted option is still announced.)</li>
+  <li>How do you test it? (Scripted keyboard tests, axe, and a screen reader on at least two pairings.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How does accessibility interact with performance, security and state management decisions?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> They touch at several points. Fast pages help assistive technology users, security flows must not lock people out, and UI state must drive ARIA state.</p>
+<ul>
+  <li><strong>Performance:</strong> layout shift moves the focus target, long tasks delay keyboard response, lazy loading and infinite scroll need alt text, sizes and a keyboard alternative, and virtualised lists must expose set size and position.</li>
+  <li><strong>Security:</strong> a CAPTCHA with no alternative locks out screen reader users, and WCAG 2.2 asks for authentication without cognitive tests, so allow paste and password managers. Do not block zoom or selection.</li>
+  <li><strong>State:</strong> the open dialog, the selected tab and the focused item are UI state. Derive <code>aria-expanded</code> and <code>aria-selected</code> from the same state as the visuals, so they cannot disagree. Filters in the URL help everyone.</li>
+  <li><strong>Monitoring:</strong> add accessibility regressions to release health, and treat accessibility incidents like outages, with post-mortems.</li>
+</ul>
+<p><strong>Principle.</strong> Accessibility is a quality of the whole system, and the best place to guarantee it is the shared platform, not each page.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Can a performance optimisation hurt accessibility? (Yes: infinite scroll, virtualisation and lazy content without alternatives and exposed structure.)</li>
+  <li>Does server-side rendering help? (Yes: real HTML structure is available at once, but focus and announcements on route changes still need handling.)</li>
+</ul>
+</div>
+</div>
+
+<h2 class="part newpage">Common mistakes</h2>
+<ul>
+  <li><strong>Treating accessibility as a final polish.</strong> Most failures are structural and expensive to fix late. Decide it in design, tokens and components.</li>
+  <li><strong>Using <code>div</code> and <code>span</code> for controls.</strong> They have no role, no focus and no keys. Use <code>button</code>, <code>a</code>, <code>input</code>, <code>select</code> and <code>dialog</code>.</li>
+  <li><strong>Reaching for ARIA first.</strong> ARIA adds meaning and no behaviour, and misused ARIA makes things worse. Use native HTML, then the Authoring Practices pattern in full.</li>
+  <li><strong>Removing the focus outline.</strong> <code>outline: none</code> without a replacement leaves keyboard users lost. Use <code>:focus-visible</code>.</li>
+  <li><strong>Using positive <code>tabindex</code>.</strong> It creates an order nobody can maintain. Fix the DOM order.</li>
+  <li><strong>Reordering with CSS only.</strong> Focus and reading order follow the DOM, so the screen and the keyboard disagree.</li>
+  <li><strong>A placeholder instead of a label.</strong> It vanishes, has low contrast and is not a reliable name.</li>
+  <li><strong>Colour as the only signal.</strong> Red borders for errors, colour-only links and charts. Add text, icons or patterns.</li>
+  <li><strong>Missing or useless alt text.</strong> No attribute, a file name, or "image of". Decide what each image does in context.</li>
+  <li><strong>No focus management in a single-page app.</strong> Route changes, dialogs and removed elements leave focus and screen readers behind.</li>
+  <li><strong>Hiding content the wrong way.</strong> <code>aria-hidden</code> on focusable content, <code>opacity: 0</code> for hiding. Use the right technique.</li>
+  <li><strong>A live region inserted with its text.</strong> It is often not announced. Create it early and change its text.</li>
+  <li><strong>Fixed sizes.</strong> Pixel widths and heights break zoom and text spacing. Use fluid and relative layout, and never block pinch zoom.</li>
+  <li><strong>Ignoring motion and system preferences.</strong> Respect reduced motion, dark mode and forced colours.</li>
+  <li><strong>Trusting an automated score.</strong> Tools find a third to a half of the problems. Test with the keyboard and a screen reader.</li>
+  <li><strong>Accessibility overlays.</strong> A script that claims to fix a site does not fix the markup, and often interferes with real assistive technology.</li>
+  <li><strong>No owner and no definition of done.</strong> Without them, accessibility regresses after every release.</li>
+</ul>
+
+<section class="cheatsheet">
+  <h2 class="part">Quick-revision cheat sheet</h2>
+  <table class="annot">
+    <caption>Problem to fix</caption>
+    <thead><tr><th>Problem</th><th>Fix</th><th>WCAG idea</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Clickable div</strong></td><td>Use <code>button</code> or <code>a href</code>. ARIA only if HTML has no element</td><td>Name, role, value. Keyboard</td></tr>
+      <tr><td><strong>No keyboard access, trap</strong></td><td>Native controls, roving tabindex, Tab always leaves, Escape closes</td><td>Operable</td></tr>
+      <tr><td><strong>Lost focus ring</strong></td><td><code>:focus-visible</code> outline, 3 to 1 contrast, not hidden by sticky bars</td><td>Focus visible, not obscured</td></tr>
+      <tr><td><strong>Unnamed control</strong></td><td>Label, text, <code>aria-label</code> for icons, name starts with the visible text</td><td>Name and label in name</td></tr>
+      <tr><td><strong>Image</strong></td><td>Informative: short alt. Decorative: <code>alt=""</code>. Complex: alt plus text</td><td>Text alternatives</td></tr>
+      <tr><td><strong>Form</strong></td><td>Label, hint and error linked, <code>aria-invalid</code>, summary with focus, <code>autocomplete</code></td><td>Labels, errors, autofill</td></tr>
+      <tr><td><strong>SPA route change</strong></td><td>Set title, focus the <code>h1</code> (<code>tabindex="-1"</code>), live region backup</td><td>Page titled, focus order</td></tr>
+      <tr><td><strong>Dialog</strong></td><td>Native <code>dialog</code> with <code>showModal()</code>. Focus in, trap, Escape, return focus</td><td>Focus order, no trap</td></tr>
+      <tr><td><strong>Low contrast</strong></td><td>Tokens: 4.5 to 1 text, 3 to 1 UI and large text</td><td>Contrast minimum</td></tr>
+      <tr><td><strong>Zoom and text size</strong></td><td>Fluid layout, relative units, 320 px with no sideways scroll</td><td>Resize, reflow, spacing</td></tr>
+    </tbody>
+  </table>
+  <div class="cols">
+    <h3>POUR</h3>
+    <ul>
+      <li>Perceivable, Operable, Understandable, Robust.</li>
+      <li>Target WCAG 2.2 AA. Levels A, AA, AAA.</li>
+    </ul>
+    <h3>Always</h3>
+    <ul>
+      <li><code>lang</code> and a unique <code>title</code>.</li>
+      <li>One <code>main</code>, one <code>h1</code>, no skipped levels.</li>
+      <li>Skip link first. Tab order follows the DOM.</li>
+    </ul>
+    <h3>Hiding</h3>
+    <ul>
+      <li><code>display: none</code>: nobody. <code>aria-hidden</code>: not heard, still focusable.</li>
+      <li>Visually-hidden class: heard, not seen.</li>
+    </ul>
+    <h3>Test</h3>
+    <ul>
+      <li>Keyboard only. Screen reader. 400% zoom.</li>
+      <li>Reduced motion, dark, forced colours.</li>
+      <li>Tools find about a third to a half.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="cheatsheet">
+  <h2 class="part">Keyboard interaction patterns</h2>
+  <table class="annot">
+    <thead><tr><th>Widget</th><th>Tab stops</th><th>Keys</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Button</strong></td><td>One</td><td>Enter or Space activates</td></tr>
+      <tr><td><strong>Link</strong></td><td>One</td><td>Enter follows it</td></tr>
+      <tr><td><strong>Checkbox, switch</strong></td><td>One each</td><td>Space toggles</td></tr>
+      <tr><td><strong>Radio group</strong></td><td>One for the group</td><td>Arrows move and select. Space selects</td></tr>
+      <tr><td><strong>Select (native)</strong></td><td>One</td><td>Space or Alt+Down opens. Arrows move. Type to jump. Enter or Escape close</td></tr>
+      <tr><td><strong>Tabs</strong></td><td>Selected tab, then its panel</td><td>Left and Right move (wrap). Home and End. Enter or Space activates if manual</td></tr>
+      <tr><td><strong>Menu button and menu</strong></td><td>Button, then the menu</td><td>Enter, Space or Down opens. Arrows move. Home and End. Type to jump. Enter activates. Escape closes and returns focus</td></tr>
+      <tr><td><strong>Dialog</strong></td><td>All inside, wrapping</td><td>Tab and Shift+Tab cycle. Escape closes. Focus returns to the opener</td></tr>
+      <tr><td><strong>Combobox with listbox</strong></td><td>One (the input)</td><td>Down opens and moves, Up moves back, Enter chooses, Escape closes then clears, Tab leaves</td></tr>
+      <tr><td><strong>Accordion</strong></td><td>Each header button</td><td>Enter or Space toggles. Optional: Up, Down, Home, End between headers</td></tr>
+      <tr><td><strong>Tree view</strong></td><td>One (current node)</td><td>Up and Down move. Right opens or enters. Left closes or goes to the parent. Home and End. Enter activates</td></tr>
+      <tr><td><strong>Slider</strong></td><td>One</td><td>Arrows change by one step. Page Up and Down by more. Home and End to the limits</td></tr>
+      <tr><td><strong>Data grid</strong></td><td>One (current cell)</td><td>Arrows move between cells. Page Up and Down. Home and End. Ctrl+Home and Ctrl+End. Enter edits. Escape cancels</td></tr>
+      <tr><td><strong>Tooltip</strong></td><td>None of its own</td><td>Appears on focus as well as hover. Escape dismisses</td></tr>
+      <tr><td><strong>Carousel</strong></td><td>Controls only</td><td>Pause, previous and next are buttons. Stops moving on focus and hover. Slide picker uses tabs keys</td></tr>
+    </tbody>
+  </table>
+  <div class="cols">
+    <h3>Rules</h3>
+    <ul>
+      <li>Tab moves between widgets. Arrows move inside one.</li>
+      <li>Escape backs out. Enter or Space activates.</li>
+    </ul>
+    <h3>Focus</h3>
+    <ul>
+      <li>Roving tabindex or <code>aria-activedescendant</code>.</li>
+      <li>Return focus to the opener on close.</li>
+    </ul>
+    <h3>Avoid</h3>
+    <ul>
+      <li>Single-letter shortcuts with no way to turn off.</li>
+      <li>Changing what a standard key does.</li>
+    </ul>
+    <h3>Source</h3>
+    <ul>
+      <li>W3C ARIA Authoring Practices patterns.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="cheatsheet">
+  <h2 class="part">ARIA roles and attributes quick reference</h2>
+  <table class="annot">
+    <thead><tr><th>Name</th><th>Kind</th><th>Use</th></tr></thead>
+    <tbody>
+      <tr><td><strong>banner, navigation, main, complementary, contentinfo, search, form, region</strong></td><td>Landmark roles</td><td>Mostly from <code>header</code>, <code>nav</code>, <code>main</code>, <code>aside</code>, <code>footer</code>. Name repeated ones</td></tr>
+      <tr><td><strong>button, checkbox, radio, switch, link, textbox, slider</strong></td><td>Widget roles</td><td>Prefer the native element</td></tr>
+      <tr><td><strong>tablist, tab, tabpanel</strong></td><td>Composite roles</td><td>Tabs pattern, with <code>aria-selected</code> and <code>aria-controls</code></td></tr>
+      <tr><td><strong>menu, menuitem, listbox, option, combobox, tree, grid</strong></td><td>Composite roles</td><td>Application widgets with arrow-key behaviour. Not for site navigation</td></tr>
+      <tr><td><strong>dialog, alertdialog</strong></td><td>Window roles</td><td>With <code>aria-modal</code> and a name. Prefer native <code>dialog</code></td></tr>
+      <tr><td><strong>alert, status, log, timer</strong></td><td>Live roles</td><td>Announce changes. <code>alert</code> interrupts, <code>status</code> waits</td></tr>
+      <tr><td><strong>aria-label</strong></td><td>Name</td><td>A name with no visible text (icon buttons, second <code>nav</code>)</td></tr>
+      <tr><td><strong>aria-labelledby, aria-describedby</strong></td><td>Name, description</td><td>Point at visible text: dialog title, field hint, error</td></tr>
+      <tr><td><strong>aria-expanded, aria-pressed, aria-selected, aria-checked, aria-current</strong></td><td>State</td><td>Keep in step with the UI</td></tr>
+      <tr><td><strong>aria-invalid, aria-required, aria-disabled, aria-busy</strong></td><td>State</td><td>Forms and loading</td></tr>
+      <tr><td><strong>aria-controls, aria-owns, aria-activedescendant, aria-haspopup</strong></td><td>Relationship</td><td>Link a control to what it affects. Highlighted option in a combobox</td></tr>
+      <tr><td><strong>aria-live, aria-atomic, aria-relevant</strong></td><td>Live region</td><td><code>polite</code> or <code>assertive</code>. Create the region early</td></tr>
+      <tr><td><strong>aria-hidden, inert</strong></td><td>Hiding</td><td>Never <code>aria-hidden</code> on focusable content. <code>inert</code> disables a region</td></tr>
+      <tr><td><strong>aria-sort, aria-level, aria-setsize, aria-posinset, aria-rowcount</strong></td><td>Structure</td><td>Tables, headings, virtualised lists</td></tr>
+    </tbody>
+  </table>
+  <div class="cols">
+    <h3>Five rules</h3>
+    <ul>
+      <li>Use native HTML first.</li>
+      <li>Do not change native semantics.</li>
+      <li>Every control is keyboard operable.</li>
+      <li>No <code>aria-hidden</code> on focusable content.</li>
+      <li>Every control has a name.</li>
+    </ul>
+    <h3>Name order</h3>
+    <ul>
+      <li><code>aria-labelledby</code>, <code>aria-label</code>, native label or text, <code>title</code>, placeholder.</li>
+    </ul>
+    <h3>Reminders</h3>
+    <ul>
+      <li>ARIA adds meaning, not behaviour.</li>
+      <li>Name must include the visible text.</li>
+    </ul>
+    <h3>Check</h3>
+    <ul>
+      <li>DevTools accessibility pane.</li>
+      <li>A screen reader on the real widget.</li>
+    </ul>
+  </div>
+</section>
+
+<h2 class="part newpage">Scenario-based practice questions</h2>
+<p>Ten situations of the kind interviewers set. Try each before reading the outline. The outlines give the order of thinking and the main points, and are not a complete essay.</p>
+
+<div class="scenario">
+<h3 class="q">S1. A custom dropdown menu built from divs cannot be used with the keyboard. Fix it.</h3>
+<div class="answer">
+<ul>
+  <li>First ask whether native elements fit: a <code>select</code> for choosing a value, or a <code>button</code> with a list of links for navigation.</li>
+  <li>If a menu is needed, follow the Authoring Practices menu button pattern: a real <code>button</code> with <code>aria-expanded</code> and <code>aria-controls</code>, <code>menu</code> and <code>menuitem</code> roles.</li>
+  <li>Keys: Enter, Space or Down opens, arrows move, Home and End, type-ahead, Enter activates and Escape closes and returns focus to the button.</li>
+  <li>Visible focus, name for the button, and test with the keyboard and a screen reader. Or adopt a tested library.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S2. Screen reader users say that nothing happens when they click a link in your single-page app.</h3>
+<div class="answer">
+<ul>
+  <li>A client-side route change does not move focus, change the title or announce anything.</li>
+  <li>On each route change, set a unique <code>document.title</code>, move focus to the new <code>h1</code> (<code>tabindex="-1"</code>), and optionally use a polite live region.</li>
+  <li>Skip it for the first load and for same-page filter changes.</li>
+  <li>Implement it once in the router layer, add a Playwright test for focus and title, and verify with NVDA or VoiceOver.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S3. In your modal, keyboard users can tab to the page behind it, and focus is lost when it closes.</h3>
+<div class="answer">
+<ul>
+  <li>Switch to the native <code>&lt;dialog&gt;</code> with <code>showModal()</code>: focus goes in, stays in, Escape closes, the page behind is inert.</li>
+  <li>If custom, set <code>inert</code> on the siblings, move focus in on open, handle Escape, and return focus to the opener on close.</li>
+  <li>Give it a name with <code>aria-labelledby</code> and a visible close button, and lock page scroll.</li>
+  <li>Test with the keyboard, including nested dialogs and a dialog opened from a menu that closes.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S4. Form errors are shown only as red borders and a toast. Users with screen readers cannot find them.</h3>
+<div class="answer">
+<ul>
+  <li>Show the error as text next to the field, saying what is wrong and how to fix it.</li>
+  <li>Link it with <code>aria-describedby</code>, and set <code>aria-invalid="true"</code>.</li>
+  <li>On a failed submit, move focus to an error summary with links to each field, or to the first invalid field.</li>
+  <li>Do not rely on colour, keep the message visible until fixed, use <code>autocomplete</code> and allow paste. Test with a screen reader.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S5. The brand uses light grey text (#999) on white. Marketing resists changing it.</h3>
+<div class="answer">
+<ul>
+  <li>Show the number: #999 on white is 2.85 to 1, and AA needs 4.5 to 1 for normal text.</li>
+  <li>Offer a close alternative: about #737373 passes at 4.7 and keeps the look. Show side by side.</li>
+  <li>Explain the reasons: low vision, bright screens, older users, and legal and procurement risk.</li>
+  <li>Put the accepted pair in design tokens, and add a contrast check to CI so it cannot drift back. Keep the brand grey for decoration where contrast is not required.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S6. Lighthouse scores 100, but a screen reader user reports that checkout is unusable.</h3>
+<div class="answer">
+<ul>
+  <li>Automation covers only what a program can decide, about a third to a half of the issues.</li>
+  <li>Reproduce with the same screen reader and browser. Likely causes: a custom widget with wrong or missing keys, focus lost after a step, errors not announced, or a confusing order.</li>
+  <li>Fix the root cause, add a scripted keyboard test and a manual screen reader step to the checkout definition of done.</li>
+  <li>Involve the reporter or other disabled users in retesting, and respond through the feedback channel.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S7. A toolbar has icon-only buttons. Voice control users cannot activate them.</h3>
+<div class="answer">
+<ul>
+  <li>Voice control matches what the user says to the accessible name. Icon buttons with no name are announced as "button".</li>
+  <li>Give each a name, such as <code>aria-label="Save"</code>, with the icon <code>aria-hidden</code>. Where there is room, show visible text.</li>
+  <li>The name must include any visible text (WCAG label in name), or "click Save" fails.</li>
+  <li>Add tooltips on focus and hover, use a roving tabindex for the toolbar, and test with Voice Control or Dragon.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S8. The home page has an auto-rotating hero carousel. What are the accessibility risks, and what do you do?</h3>
+<div class="answer">
+<ul>
+  <li>Risks: moving content over five seconds with no way to stop it (WCAG 2.2.2), slides vanishing while being read, focus lost when a slide changes, and motion for vestibular users.</li>
+  <li>Best fix: no auto-rotation. If kept, add a visible pause button, pause on hover and focus, and respect <code>prefers-reduced-motion</code> by not starting.</li>
+  <li>Make slide controls real buttons with names and state, move all slides in the DOM in a sensible order, and hide inactive slides from the tree and Tab order.</li>
+  <li>Do not announce each rotation, and test with a keyboard and a screen reader.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S9. A sortable data table has 10,000 rows, shown with virtual scrolling. How do you make it accessible?</h3>
+<div class="answer">
+<ul>
+  <li>Use real table markup: <code>caption</code>, <code>th</code> with <code>scope</code>, and sort buttons in the headers with <code>aria-sort</code>.</li>
+  <li>Virtualisation removes rows from the tree, so expose the size with <code>aria-rowcount</code> and <code>aria-rowindex</code> (or <code>aria-setsize</code> and <code>aria-posinset</code>), and make keyboard navigation scroll the next rows in.</li>
+  <li>Announce the result of a sort in a polite live region. Provide pagination, search and filters as alternatives to scrolling through everything.</li>
+  <li>Check focus is kept when rows are recycled, and test with a screen reader.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S10. A legacy application has about 2,000 accessibility violations, and the company received a legal complaint. What is the plan?</h3>
+<div class="answer">
+<ul>
+  <li>Get a professional audit against WCAG 2.2 AA, with key journeys, to learn the real state, and involve legal on scope and deadlines.</li>
+  <li>Freeze the debt first: lint and CI checks to prevent new violations.</li>
+  <li>Prioritise by severity and reach: blockers in critical journeys, then shared components (one fix closes hundreds), then the rest. Group by root cause.</li>
+  <li>Provide an interim alternative route (a phone line, accessible documents), publish an honest accessibility statement with a roadmap, and fix the design system and tokens.</li>
+  <li>Track burn-down by severity, retest with disabled users, and make accessibility part of the definition of done.</li>
+</ul>
+</div>
+</div>
+
+<h2 class="part newpage">Further reading</h2>
+<p>Primary sources worth opening after this chapter. Titles describe what each covers. I did not copy their wording, and I could not open every page from the sandbox where this chapter was written (VERIFY the links and the current rules before relying on them).</p>
+<ul>
+  <li><strong>W3C, Web Content Accessibility Guidelines (WCAG) 2.2 and "Understanding WCAG"</strong> (w3.org/TR/WCAG22): the success criteria, with the reason and the techniques for each.</li>
+  <li><strong>W3C, WAI-ARIA Authoring Practices Guide</strong> (w3.org/WAI/ARIA/apg): the patterns and keyboard behaviour for tabs, dialogs, menus, comboboxes and more.</li>
+  <li><strong>web.dev, "Learn Accessibility"</strong> (web.dev/learn/accessibility): a course on semantics, focus, ARIA, colour, motion and testing.</li>
+  <li><strong>MDN Web Docs, "Accessibility"</strong> (developer.mozilla.org/en-US/docs/Web/Accessibility): ARIA reference, the dialog element, and guides for each topic.</li>
+  <li><strong>WebAIM</strong> (webaim.org): the contrast checker, the WebAIM Million survey of common failures, and the screen reader user surveys.</li>
+  <li><strong>W3C WAI, "Website Accessibility Conformance Evaluation Methodology" (WCAG-EM) and the accessibility statement generator</strong> (w3.org/WAI): how to run an evaluation and write a statement.</li>
+  <li><strong>Deque axe-core rules documentation</strong> (dequeuniversity.com/rules/axe): what each automated rule checks and how to fix a violation.</li>
+</ul>
+
+<h2 class="part">Editorial notes</h2>
+<div class="editorial">
+  <ul>
+    <li><strong>Structure:</strong> topics are numbered H2 (<a class="numref" href="#s6-overview"></a> to <a class="numref" href="#s6-interview"></a>) and subtopics numbered H3. Every subtopic has at least one figure that the text refers to. Each topic ends with its own Most Asked Interview Questions block (30 questions, 200 to 340 words each, with follow-ups). The end of the chapter has common mistakes, a cheat sheet, the keyboard interaction patterns table, the ARIA quick reference and 10 scenarios. Your outline was followed in order.</li>
+    <li><strong>Roadmap change:</strong> this chapter takes the number 6, so the planned chapters after it moved down one place. The planned "Accessibility and Internationalization" chapter becomes "Internationalization and Localization", since accessibility is here.</li>
+    <li><strong>Tie-ins:</strong> performance, security, state management (topic <a class="numref" href="#s4-state"></a>) and monitoring are linked in <a class="numref" href="#s6-ties"></a> and where they meet the content, and not repeated.</li>
+    <li><strong>Diagrams:</strong> "reference and adapt from existing sources and credit them" was done as concept credit only. Every diagram was drawn again from scratch, and figures whose idea comes from the W3C (WCAG, ARIA Authoring Practices, WAI tutorials), web.dev, MDN or Microsoft's inclusive design toolkit carry a credit line. No image was copied or embedded, because I could not check licenses from the sandbox. Sources are in <code>SOURCES.md</code>.</li>
+    <li><strong>What the examples can and cannot show:</strong> every browser example reads Chrome's accessibility tree (what a screen reader receives) and drives the page with the keyboard. None of them can hear a screen reader, so they verify markup and behaviour, and a real screen reader pass is still needed. The "mini audit" is a small teaching tool with about a dozen rules, and is not a replacement for axe-core.</li>
+    <li><strong>Honest findings:</strong> two of my own test pages broke because element ids named <code>open</code>, <code>close</code> and <code>status</code> collide with built-in <code>window</code> properties, and the chapter notes it. In the hiding test, <code>inert</code> content was still present in Chromium's accessibility tree, which differs from what many sources say, so it is marked VERIFY. The estimate that automation finds about a third to a half of the issues varies by study and is hedged.</li>
+    <li><strong>Examples not fully run:</strong> the ESLint, Storybook and Playwright-axe files were syntax-checked only. The React dialog, the route focus component, the Angular service, the jest-axe test and the CI workflow were not parsed or run, because there is no package access in the sandbox.</li>
+    <li><strong>Marked VERIFY:</strong> legal dates and scope (ADA Title II, the European Accessibility Act, Section 508), the global disability estimate, screen reader survey data, library and option names, browser support for newer features, and every external link. This is not legal advice.</li>
+    <li><strong>Trade-offs</strong> appear as tables inside the topics where the choice arises, so there is no separate Trade-offs part.</li>
+  </ul>
+</div>
