@@ -846,3 +846,216 @@ flowchart TB
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 7.5 -->
+<h2 id="s7-visual">Visual regression and snapshot testing</h2>
+<p class="overview">Some bugs cannot be found by asserting on text or roles: a button that turned invisible, a heading that moved, a layout that broke at one width. Snapshot and visual tests catch these by comparing output with an approved copy, and they also produce a lot of noise when used carelessly. This topic separates markup snapshots from image comparison, measures what a pixel comparison does with real changes and with noise, shows Storybook and Chromatic as a way to test every component state, and ends with a rule for when each kind helps or hurts.</p>
+
+<h3 id="s7-snapshots">Snapshot tests: what they check and when they hurt</h3>
+<p>
+  A <strong>snapshot test</strong> stores the output of a piece of code (rendered markup, a data structure, an image) in a file, and on later runs fails if the output differs. It is cheap to write, because there are no assertions to think of, and that is both its appeal and its weakness. A snapshot asserts <em>everything</em>, so it cannot tell a change that matters from one that does not, and the usual reaction to a failing snapshot is to press the update key without reading the diff. <a class="figref" href="#f7-snap-results"></a> shows this in a small experiment: the same price tag component in two versions, where the second only renames CSS classes and wraps the text. Nothing the user sees or can do has changed.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/snapshot-brittle.test.js"></code></pre>
+<figure class="diagram" id="f7-snap-results">
+  <table class="stack">
+    <thead><tr><th>Version of the component</th><th>Markup snapshot test</th><th>Behaviour test (what the user reads)</th></tr></thead>
+    <tbody>
+      <tr><td>Version 1 (the approved one)</td><td>Passes</td><td>Passes</td></tr>
+      <tr><td>Version 2 (class names renamed, same look)</td><td><strong>Fails</strong>: the stored markup no longer matches</td><td>Passes: the visible text is still "$19.99"</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The same harmless refactor against a markup snapshot and against a behaviour test (measured: 3 passes, 1 failure)</figcaption>
+</figure>
+<p>
+  The run printed three passes and one failure, and the failure was the snapshot test of the refactored version. That is a <strong>false alarm</strong>: the test failed and the product is fine. With hundreds of such tests, a refactor produces a wall of red that people clear by regenerating snapshots, and then a real regression hides inside the regenerated file. The fix is not to ban snapshots, but to use them for the cases where "everything" is what you want to compare. <a class="figref" href="#f7-snap-kinds"></a> lists the kinds.
+</p>
+<figure class="diagram" id="f7-snap-kinds">
+  <table class="stack">
+    <thead><tr><th>Kind of snapshot</th><th>Helps when</th><th>Hurts when</th></tr></thead>
+    <tbody>
+      <tr><td>Markup of a whole component or page</td><td>Almost never. Perhaps for a small, stable, generated output such as an email template or an SVG icon</td><td>Large and changing components: every change is a diff, and nobody reads it</td></tr>
+      <tr><td>Small data structure (a reducer result, a parsed config, an API payload mapper)</td><td>The output is big and structured, and a reviewer reads the diff in the pull request</td><td>It contains ids, dates or random values that change every run</td></tr>
+      <tr><td>Inline snapshot (stored in the test file)</td><td>The expected value is short, and you want it next to the test so it is read</td><td>The value is long, which hides the test</td></tr>
+      <tr><td>Image of a rendered component or page</td><td>You want to catch visual change in CSS, layout and fonts (next subtopic)</td><td>The environment is not pinned, so images differ between machines</td></tr>
+      <tr><td>Error message or log line</td><td>The text is part of the contract (a CLI, a thrown message)</td><td>The wording is not important to anyone</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Kinds of snapshot, and when each helps or hurts (Jest and Vitest describe snapshot testing in their documentation)</figcaption>
+</figure>
+<p>
+  Rules that keep snapshots useful: <strong>keep them small</strong> and focused on one thing, <strong>review every snapshot change</strong> in the pull request as if it were code, <strong>never include values that change on their own</strong> (dates, ids, random numbers), and prefer a few explicit assertions on what matters over one snapshot of everything. Delete snapshots that nobody reads.
+</p>
+
+<h3 id="s7-visual-regression">Visual regression: comparing screenshots</h3>
+<p>
+  <strong>Visual regression testing</strong> takes a screenshot of a page or a component, compares it pixel by pixel with an approved <strong>baseline</strong>, and reports the difference. It finds what other tests cannot: wrong colours, overlapping text, a missing icon, a layout that breaks at a width, a font that did not load. Playwright has this built in (<code>expect(page).toHaveScreenshot()</code>), and Chromatic, Percy and others run it as a service (VERIFY current features). The flow is the same everywhere (<a class="figref" href="#f7-visual-flow"></a>): a human approves a baseline once, the test renders the page again in a controlled environment, compares, and on a difference a human decides whether the change is intended (update the baseline) or a bug (fix the code).
+</p>
+<figure class="diagram" id="f7-visual-flow">
+  <pre class="mermaid">
+flowchart TB
+  A["Approved baseline image"] -->|"stored with the code"| C{"Compare"}
+  B["New screenshot, pinned environment"] -->|"rendered by the test"| C
+  C -->|"within tolerance"| D["Pass"]
+  C -->|"difference above tolerance"| E["Fail and show the diff image"]
+  E -->|"a person reviews it"| F{"Intended change?"}
+  F -->|"yes"| G["Approve: new baseline"]
+  F -->|"no"| H["Fix the code"]
+  </pre>
+  <figcaption>The visual regression loop: baseline, new screenshot, comparison, human decision</figcaption>
+  <p class="credit">Concept: the screenshot comparison workflow in the Playwright documentation ("Visual comparisons") and Chromatic's review flow. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  To see what a pixel comparison really does, the demo below renders a small product card, takes a baseline, and then changes it in six ways. The comparison is a short function (<code>png-diff.js</code> decodes the PNG files and counts the pixels that differ by more than a tolerance per colour channel) that I wrote so the numbers are visible. Real tools use similar logic with better handling of anti-aliasing. The 420 by 220 pixel page has 92,400 pixels.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/png-diff.js"></code></pre>
+<pre><code class="language-javascript" data-src="07-testing/visual-diff.js"></code></pre>
+<figure class="diagram" id="f7-visual-results">
+  <table class="stack wide">
+    <thead><tr><th>Change made to the card</th><th>Pixels changed, tolerance 0</th><th>Pixels changed, tolerance 8</th><th>What a good test does</th></tr></thead>
+    <tbody>
+      <tr><td>Same page rendered again</td><td>0 (0.00%)</td><td>0</td><td>Passes</td></tr>
+      <tr><td>Button colour <code>#0b57d0</code> to <code>#0b58d1</code>, invisible to people</td><td><strong>3,771 (4.08%)</strong></td><td>0</td><td>Passes. Only a tolerance hides it</td></tr>
+      <tr><td>Button colour changed to red</td><td>3,901 (4.22%)</td><td>3,886 (4.21%)</td><td>Fails: a real change</td></tr>
+      <tr><td>Heading moved down by 2 pixels</td><td>4,422 (4.79%)</td><td>4,128 (4.47%)</td><td>Fails: a layout shift</td></tr>
+      <tr><td>Heading text changed to "Trail Shoe 2"</td><td><strong>140 (0.15%)</strong></td><td>139 (0.15%)</td><td>Fails: a content change, but a small one</td></tr>
+      <tr><td>Timestamp text changed (dynamic data)</td><td>43 (0.05%)</td><td>36 (0.04%)</td><td>A false alarm. Mask the region</td></tr>
+      <tr><td>The same timestamp change with the region masked</td><td>0</td><td>0</td><td>Passes</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Measured pixel differences for six changes to one card (Chromium, 420 by 220 pixels)</figcaption>
+</figure>
+<p>
+  Four lessons come from the table. <strong>First</strong>, a tolerance of zero flags a colour change of one unit in each channel, which no person can see: 3,771 pixels (4.08%) differed, more than a heading moving by two pixels would suggest. A small per-channel tolerance (8 here) absorbed it and still caught the red button. <strong>Second</strong>, a <em>percentage</em> threshold is a poor way to decide. The real text change touched only 0.15% of the pixels, and the harmless timestamp change touched 0.05%, so a limit of 1% would have missed a real bug, and a limit of 0.1% would only separate the two by a factor of three. Prefer a tolerance per pixel and a low limit on the number of changed pixels, then <strong>mask or freeze</strong> everything that changes by itself. <strong>Third</strong>, masking the timestamp turned the false alarm into a pass. Dates, ads, random data, carousels and animations all need the same treatment (<code>animations: 'disabled'</code> in Playwright, a fixed clock, seeded data, and stubbed third parties). <strong>Fourth</strong>, baselines belong to one environment. Fonts, anti-aliasing and the operating system change pixels, so a baseline made on a laptop will fail on the CI server. Generate and compare baselines in the <strong>same pinned container image</strong>, in CI, and have a job that updates them.
+</p>
+<p>
+  The cost is real: images in the repository grow, reviewers must look at pictures, and flaky rendering shows up as a failing test. Keep visual tests to <strong>stable, high-value components and a few key pages</strong>, in a few widths, and not to every screen in every state through the end-to-end suite.
+</p>
+
+<h3 id="s7-storybook">Storybook and Chromatic: test every state of a component</h3>
+<p>
+  <strong>Storybook</strong> is a workshop for building components in isolation. You write <strong>stories</strong>, each of which renders a component in one state (default, disabled, loading, error, long text, right-to-left, dark mode). The stories are first documentation and a place to look at a component, and then they are reused as tests (<a class="figref" href="#f7-storybook-flow"></a>). A <strong>play function</strong> adds an interaction (click, type) and assertions that run in a real browser, an accessibility add-on runs axe checks on every story, and <strong>Chromatic</strong> (made by the Storybook maintainers) screenshots every story on each pull request, compares them with the baseline in a pinned environment, and gives reviewers a page to approve or reject changes (VERIFY current features and pricing). Other tools do similar work, such as Percy, Applitools, or Playwright component tests.
+</p>
+<figure class="diagram" id="f7-storybook-flow">
+  <pre class="mermaid">
+flowchart TB
+  S["Stories: one per component state"] -->|"rendered by Storybook"| A["Browse and review"]
+  S -->|"play function"| B["Interaction tests"]
+  S -->|"axe add-on"| C["Accessibility checks"]
+  S -->|"uploaded to Chromatic"| D["Visual snapshots"]
+  D -->|"compared with baseline"| E["Approve or reject in the PR"]
+  </pre>
+  <figcaption>One set of stories feeds review, interaction tests, accessibility checks and visual snapshots</figcaption>
+  <p class="credit">Concept: the Storybook documentation on interaction testing and the Chromatic documentation on visual testing. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The value is that <strong>a story per state is the cheapest broad coverage you can buy</strong>. One short file gives you a catalogue, a test of the click behaviour, an accessibility scan and an image comparison of every state, with no page navigation, sign-in or backend. The file below shows a button with five stories, one of which has a play function. It was not run in the book sandbox (Storybook is not installed), so the API is marked for verification against your version.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/Button.stories.js"></code></pre>
+<p>
+  Practical advice. Write a story for every state that has a different layout or behaviour, including the awkward ones: empty list, error, a very long name, a narrow container, a right-to-left language. Make stories deterministic with fixed data and mocked network (MSW handlers from the component testing topic work in Storybook, see <a class="secref" href="#s7-msw"></a>). Keep play functions short, and leave full journeys to end-to-end tests. Review visual changes in the pull request, and treat an unreviewed approval as a failed review. And as with every visual test, the baseline environment must be pinned, which is the main reason to use a service that does it for you.
+</p>
+
+<h3 id="s7-visual-choose">When snapshots and visual tests help, and when they hurt</h3>
+<p>
+  Both techniques are strong at catching change and weak at judging it, so the question is where "any change is worth a look" is true. <a class="figref" href="#f7-visual-choose"></a> summarises it.
+</p>
+<figure class="diagram" id="f7-visual-choose">
+  <table class="stack">
+    <thead><tr><th>Situation</th><th>Use</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>A design system with many components and states</td><td>Stories plus visual snapshots</td><td>One change can break many screens, and nobody can look at them all</td></tr>
+      <tr><td>A change to global CSS, a theme or a font</td><td>Visual snapshots of key pages and components</td><td>It has wide effects, and no assertion would name them</td></tr>
+      <tr><td>Logic and behaviour (a form, a cart, a filter)</td><td>Assertions by role and text, not snapshots</td><td>They say what must be true, and survive refactors</td></tr>
+      <tr><td>Markup of a large, changing component</td><td>Nothing, or a few assertions</td><td>Snapshots fail on harmless change and nobody reads the diff</td></tr>
+      <tr><td>Pages with ads, dates, personal data or animation</td><td>Mask or stub first, or skip</td><td>The noise teaches people to ignore failures</td></tr>
+      <tr><td>Cross-browser rendering differences</td><td>A few visual checks per engine, if you can afford them</td><td>Baselines are per browser, so the cost multiplies</td></tr>
+      <tr><td>Accessibility problems such as colour contrast</td><td>Automated checks in stories</td><td>A snapshot shows that something changed, not that it is accessible (see <a class="secref" href="#s7-a11y-test"></a>)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Where snapshot and visual tests earn their cost</figcaption>
+</figure>
+<p>
+  A rule to remember: <strong>use assertions for what must be true, and snapshots for what must not change by accident</strong>. And a visual test is only as good as the review of its diffs. If the team approves changes without looking, the suite is a delay and nothing more.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. When are snapshot tests useful, and when are they harmful?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A snapshot test is useful for small, stable output that a human reviews when it changes, and harmful when it covers large or changing output, because it fails on harmless changes and people stop reading the diffs.</p>
+<ul>
+  <li><strong>Useful:</strong> a small data structure, a generated file, an error message that is part of a contract, an icon, or an image of a component in a pinned environment.</li>
+  <li><strong>Harmful:</strong> the whole markup of a big component. It asserts everything, so it cannot tell a visible change from a renamed class.</li>
+  <li><strong>The failure mode:</strong> a refactor turns many tests red, the team regenerates all snapshots, and a real regression slips in. In my experiment a harmless class rename failed the snapshot test while the behaviour test passed.</li>
+  <li><strong>Habits:</strong> keep snapshots small, keep them out of noisy values (dates, ids), review the diff in the pull request, and delete those nobody reads.</li>
+  <li><strong>Alternative:</strong> assert on what the user sees and does, by role and text, so the test states what matters.</li>
+</ul>
+<p><strong>A rule of thumb.</strong> Use assertions for what must be true and snapshots for what must not change by accident. If I cannot say in one sentence what a snapshot protects, I would write an assertion instead.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is an inline snapshot? (The expected value is stored in the test file, so it is read in review. It suits short values.)</li>
+  <li>What do you do about a snapshot that fails after a refactor? (Check that the visible behaviour is the same, then ask whether the test was worth keeping. Do not update it blindly.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How does visual regression testing work, and how do you stop it from being noisy?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> The test renders a page or component in a controlled environment, takes a screenshot and compares it with an approved baseline. To keep it quiet, I pin the environment, remove everything that changes on its own, and use a small tolerance.</p>
+<ul>
+  <li><strong>Pin the environment:</strong> the same browser build, operating system and fonts, usually a container in CI. A baseline from a laptop will not match a server.</li>
+  <li><strong>Remove dynamic content:</strong> freeze the clock, seed random data, stub the network, disable animations and mask regions such as timestamps and ads.</li>
+  <li><strong>Tolerance:</strong> a per-pixel tolerance absorbs anti-aliasing. In my test, one unit of colour change flagged 4.08% of the page at tolerance zero and 0% at a tolerance of 8, while a red button was still caught.</li>
+  <li><strong>Avoid percentage limits alone:</strong> a real text change touched 0.15% of the pixels and a timestamp 0.05%, so a threshold cannot separate them well. Mask instead.</li>
+  <li><strong>Scope:</strong> test stable components and a few key pages, in a few widths.</li>
+  <li><strong>Review:</strong> show the diff image in the pull request and require a person to approve baseline changes.</li>
+</ul>
+<p><strong>Cost to mention.</strong> Image storage, reviewer time and one baseline per browser. That is why I would run it on components in Storybook and not on every page in the end-to-end suite.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why do baselines differ between machines? (Fonts and anti-aliasing differ by operating system and GPU, so generate them where the tests run.)</li>
+  <li>How do you handle responsive layouts? (Take screenshots at a few chosen widths, and not at every breakpoint.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. What do Storybook and Chromatic add to a testing strategy?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Storybook gives every component state a story, and one set of stories then serves as documentation, interaction tests, accessibility checks and visual snapshots. Chromatic runs the snapshots in a pinned cloud environment and gives a review step in the pull request.</p>
+<ul>
+  <li><strong>Stories:</strong> one component in one state with fixed data: default, loading, error, empty, long text, dark mode, right-to-left, narrow container.</li>
+  <li><strong>Play functions:</strong> short interaction tests that run in a real browser, such as clicking a button and checking that a handler was called.</li>
+  <li><strong>Accessibility:</strong> an axe add-on checks each story, which finds issues such as missing names or low contrast in many states cheaply.</li>
+  <li><strong>Visual review:</strong> Chromatic screenshots each story, compares it with the baseline, and shows reviewers the diff to approve or reject.</li>
+  <li><strong>Isolation:</strong> no sign-in, routing or backend is needed, so the tests are fast and stable. Mock the network with MSW handlers.</li>
+</ul>
+<p><strong>Limits.</strong> Stories test components in isolation, not how pages fit together or whether the real backend works, so end-to-end tests are still needed. A service has a cost, and a team that approves visual changes without looking gets no value from it. Alternatives are Percy, Applitools, or Playwright screenshots (VERIFY current features).</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Who owns the stories? (The team that owns the component, as part of its definition of done.)</li>
+  <li>How do stories relate to unit tests? (Newer Storybook versions can reuse stories in Vitest or Jest, which avoids writing the same set-up twice. VERIFY.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. A design-system change touches a shared button. How do you make sure nothing else breaks?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I rely on stories with visual snapshots for the button and for the components that use it, on accessibility checks in those stories, and on end-to-end tests for the few journeys where the button is critical. I review the diff before approving.</p>
+<ul>
+  <li><strong>Where the risk is:</strong> a shared component is used in many places, so a change can break layouts nobody thought of, in many states and widths.</li>
+  <li><strong>Visual snapshots:</strong> stories for every button state and for components built from it, compared on each pull request. Reviewers see exactly which screens changed.</li>
+  <li><strong>Interaction and accessibility tests:</strong> play functions for click and keyboard behaviour, and axe for names and contrast.</li>
+  <li><strong>Consumers:</strong> run the unit and component tests of the apps that use the library, against the new version, before publishing it.</li>
+  <li><strong>Release:</strong> version it with semantic versioning, document breaking changes, and roll it out gradually or behind a flag.</li>
+</ul>
+<p><strong>What I would not do.</strong> Rely on a markup snapshot of each consumer, which would fail on every harmless class change, or on manual checks of each page, which does not scale.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if a visual diff is intended? (Approve it in review, with the design owner if it is a visible change, and update the baseline.)</li>
+  <li>How do you test across many consuming apps? (Run each app's own tests in CI against a release candidate of the library.)</li>
+</ul>
+</div>
+</div>
