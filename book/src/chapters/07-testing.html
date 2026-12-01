@@ -408,3 +408,441 @@ test('increments and resets', () => {
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 7.3 -->
+<h2 id="s7-component">Component and integration testing</h2>
+<p class="overview">Component tests render a piece of the UI with its children and a mocked network, and interact with it as a user does. They are the heart of the testing trophy. This topic covers testing behaviour and not implementation, queries by role, React Testing Library and Angular TestBed, mocking APIs with Mock Service Worker, and the choice between a simulated DOM and a real browser.</p>
+
+<h3 id="s7-behavior">Test behaviour, not implementation</h3>
+<p>
+  The guiding principle of Testing Library, written by Kent C. Dodds, is that the more your tests resemble the way your software is used, the more confidence they give. A user does not know that your component has a <code>useState</code> hook, a Redux slice or a CSS class called <code>btn-primary</code>. They see a field labelled "Coupon", press a button named "Apply", and read "Total: 50.99". A component test should do exactly that and nothing more. The benefit shows when you <strong>refactor</strong>: tests of behaviour keep passing when you change the internals, so they tell you that you did not break anything. Tests of implementation fail, so you either fix them (wasted work) or stop trusting them. <a class="figref" href="#f7-behavior"></a> shows the contrast.
+</p>
+<figure class="diagram" id="f7-behavior">
+  <table class="stack">
+    <thead><tr><th></th><th>Tests implementation (avoid)</th><th>Tests behaviour (prefer)</th></tr></thead>
+    <tbody>
+      <tr><td>Finds elements by</td><td>Class names, DOM paths, component names</td><td>Role, label, visible text</td></tr>
+      <tr><td>Checks</td><td>Internal state, props passed, the number of renders, which method was called</td><td>What the user sees and can do: text, enabled or disabled, focus, a message</td></tr>
+      <tr><td>Interacts through</td><td>Calling component methods, setting state directly</td><td>Typing, clicking, tabbing, as a user does</td></tr>
+      <tr><td>After a refactor</td><td>Breaks although nothing changed for users</td><td>Still passes, and fails only if behaviour changed</td></tr>
+      <tr><td>Also catches</td><td>Little beyond the code it mirrors</td><td>Accessibility problems, since role and name queries need real semantics (Chapter 6)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Tests of implementation compared with tests of behaviour</figcaption>
+  <p class="credit">Concept: the guiding principle and the "avoid testing implementation details" guidance from the Testing Library documentation and Kent C. Dodds's articles. Redrawn from scratch as a new table, nothing copied.</p>
+</figure>
+<p>
+  There is one exception worth stating: assert on <strong>what leaves the component</strong>. A spy on an <code>onCheckout</code> prop or on an outgoing request is a legitimate check, since that call is part of the component's contract with the rest of the system. What you avoid is asserting on <em>how</em> the component arrives at its output.
+</p>
+
+<h3 id="s7-queries">Queries by role, label and text</h3>
+<p>
+  Testing Library offers a <strong>priority order</strong> of queries, from the most to the least like a real user (<a class="figref" href="#f7-query-order"></a>). The first choice is <code>getByRole</code> with an accessible name, because it asks for exactly what assistive technology sees: a button called "Apply". It also acts as a free accessibility test: if you cannot find the control by role and name, a screen reader user cannot either. The same idea is in Playwright (<code>getByRole</code>, <code>getByLabel</code>, <code>getByText</code>, <code>getByTestId</code>) and in Cypress through the Testing Library plugin.
+</p>
+<figure class="diagram" id="f7-query-order">
+  <table class="stack">
+    <thead><tr><th>Priority</th><th>Query</th><th>Use for</th></tr></thead>
+    <tbody>
+      <tr><td>1</td><td><code>getByRole('button', { name: 'Apply' })</code></td><td>Anything with a role: buttons, links, headings, inputs, dialogs, lists, status messages</td></tr>
+      <tr><td>2</td><td><code>getByLabelText('Coupon')</code></td><td>Form fields with a label</td></tr>
+      <tr><td>3</td><td><code>getByPlaceholderText</code></td><td>Only when there is no label (and then fix the label)</td></tr>
+      <tr><td>4</td><td><code>getByText</code></td><td>Non-interactive content: paragraphs, messages</td></tr>
+      <tr><td>5</td><td><code>getByDisplayValue</code></td><td>The current value of a form field</td></tr>
+      <tr><td>6</td><td><code>getByAltText</code>, <code>getByTitle</code></td><td>Images and elements named by <code>alt</code> or <code>title</code></td></tr>
+      <tr><td>7 (last resort)</td><td><code>getByTestId('save-btn')</code></td><td>When nothing user-visible identifies the element, such as a container. A test id is stable, but it is invisible to users</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Query priority in Testing Library and Playwright: closest to the user first</figcaption>
+</figure>
+<p>
+  The script finds the same "Save changes" button in a page before and after a harmless refactor: new CSS-module class names, a new wrapper element, a renamed test id attribute and an extra paragraph. The user sees the same button. <a class="figref" href="#f7-selector-results"></a> shows what happened. The query by class name and the query by DOM path both failed. The test id query failed too, because the attribute had been renamed. <strong>Only the role-and-name query still found the button</strong>. It would also fail in the cases where it should: if the button lost its label or stopped being a real button, users would be affected too.
+</p>
+<figure class="diagram" id="f7-selector-results">
+  <table class="stack">
+    <thead><tr><th>Finder</th><th>Before the refactor</th><th>After the refactor</th></tr></thead>
+    <tbody>
+      <tr><td>CSS class <code>.btn-primary</code></td><td>found</td><td>MISSING</td></tr>
+      <tr><td>DOM path <code>main &gt; div &gt; button:nth-child(1)</code></td><td>found</td><td>MISSING</td></tr>
+      <tr><td>Test id <code>data-testid="save-btn"</code></td><td>found</td><td>MISSING</td></tr>
+      <tr><td>Role and name: button "Save changes"</td><td>found</td><td>found</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Four ways to find one button, before and after a refactor (measured in Chromium)</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="07-testing/selectors.js"></code></pre>
+<p>
+  Query variants matter as much as the query. <code>getBy</code> throws if the element is missing, so use it for things that must be there. <code>queryBy</code> returns <code>null</code>, so use it to assert that something is <em>absent</em>. <code>findBy</code> waits (it returns a promise) and is for things that appear after an update. <code>getAllBy</code> returns several. And prefer <code>userEvent</code> to <code>fireEvent</code>: it simulates a whole interaction (focus, key presses, pointer events), which is closer to real use.
+</p>
+
+<h3 id="s7-rtl-ng">React Testing Library and Angular TestBed</h3>
+<p>
+  The pattern is the same in every framework: render the component with the props and providers it needs, interact like a user, and assert on what the user sees. In <strong>React</strong>, <code>render</code> from Testing Library mounts the component into a simulated DOM and <code>screen</code> queries it. In <strong>Angular</strong>, <code>TestBed</code> builds a small module for the component, and Testing Library for Angular wraps it with the same queries, so tests read alike. <a class="figref" href="#f7-rtl-ng"></a> compares the ingredients.
+</p>
+<figure class="diagram" id="f7-rtl-ng">
+  <table class="stack">
+    <thead><tr><th>Concern</th><th>React</th><th>Angular</th></tr></thead>
+    <tbody>
+      <tr><td>Mount the component</td><td><code>render(&lt;Cart items={...} /&gt;)</code></td><td><code>render(CartComponent, { providers: [...] })</code> (Testing Library) or <code>TestBed.createComponent</code></td></tr>
+      <tr><td>Provide dependencies</td><td>Context providers wrapped around the component, or props</td><td>Providers in the test module, with fakes for services</td></tr>
+      <tr><td>Query and interact</td><td><code>screen.getByRole</code>, <code>userEvent</code></td><td>The same, through Testing Library for Angular</td></tr>
+      <tr><td>Wait for updates</td><td><code>findBy</code> queries and <code>waitFor</code></td><td><code>findBy</code> queries, <code>fixture.whenStable()</code>, and <code>detectChanges</code> when you use the fixture directly</td></tr>
+      <tr><td>Fake the server</td><td>MSW, or an injected client</td><td><code>HttpTestingController</code> or MSW. Call <code>verify()</code> to fail on unexpected requests</td></tr>
+      <tr><td>Common trap</td><td>Forgetting to await async updates, state updates outside <code>act</code> warnings</td><td>Forgetting <code>detectChanges</code>, testing private members through <code>componentInstance</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>Component testing in React and Angular: the same approach, different plumbing</figcaption>
+</figure>
+<p>
+  The two files show the same scenario in each framework: type a coupon, press Apply and check the total, an unknown coupon producing an alert, and a spy on the checkout callback. They need <code>npm install</code>, so they were not run in the book sandbox, and API names are marked VERIFY for your versions. The browser demo above (<code>test-levels.js</code>) runs the same shape of test for real, with a role-and-label locator.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/Cart.test.jsx"></code></pre>
+<pre><code class="language-typescript" data-src="07-testing/cart.component.spec.ts"></code></pre>
+
+<h3 id="s7-msw">Mocking APIs with MSW</h3>
+<p>
+  A screen that loads data has at least five states: loading, success, empty, error and invalid. Most bugs live in the last four, and a test needs full control of the server to reach them. <strong>Mock Service Worker (MSW)</strong> does this at the network level: you describe handlers (<code>http.get('/api/orders', ...)</code>), and requests that your real code makes through <code>fetch</code> are answered by them. The application code does not change, and the same handlers can serve unit tests, Storybook and local development. In a browser it uses a service worker, and in Node it intercepts the request layer. Playwright has the same idea built in as <code>page.route</code>.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/msw-handlers.js"></code></pre>
+<p>
+  The script tests a small orders screen against six controlled situations, and the screen was correct in each: two orders listed, an empty list with a friendly message, a <code>500</code> response with an alert, a network failure with an alert, a <code>200</code> whose body is not valid JSON with an alert, and a slow response for which the loading text was visible until the test released the answer. Holding a response until the test has looked is the reliable way to test loading states, without any sleep.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/network-mocking.js"></code></pre>
+<p>
+  The last part of the script compares two ways to mock, on an app with a typo in the URL (<code>/api/order</code> instead of <code>/api/orders</code>). A test that <strong>replaced the API function</strong> with a fake passed, because the fake replaced the very code that had the bug. A test that <strong>mocked the network</strong> failed, because the request did not match any handler and the screen showed its error state. That is the case for mocking at the network edge, and it is why MSW can be set to fail on any request that no handler describes (<code>onUnhandledRequest: 'error'</code>). The remaining risk is that handlers drift from the real API, which contract tests address (<a class="secref" href="#s7-contract"></a>).
+</p>
+<figure class="diagram" id="f7-msw-table">
+  <table class="stack">
+    <thead><tr><th>Situation to test</th><th>How to produce it with a network mock</th></tr></thead>
+    <tbody>
+      <tr><td>Success</td><td>Return a realistic body (copy a real response, and strip personal data)</td></tr>
+      <tr><td>Empty</td><td>Return an empty list</td></tr>
+      <tr><td>Server error</td><td>Return status 500 or 503</td></tr>
+      <tr><td>Network failure</td><td>Abort the request, or return a network error</td></tr>
+      <tr><td>Slow response and loading state</td><td>Hold the response behind a promise that the test releases</td></tr>
+      <tr><td>Bad data</td><td>Return a field of the wrong type, a missing field or invalid JSON</td></tr>
+      <tr><td>Unauthorised or expired session</td><td>Return 401 and check the redirect or the message</td></tr>
+      <tr><td>Retry and recovery</td><td>Fail the first request and succeed the second</td></tr>
+    </tbody>
+  </table>
+  <figcaption>States of a data screen and how a network mock produces each one</figcaption>
+</figure>
+
+<h3 id="s7-jsdom">A simulated DOM or a real browser?</h3>
+<p>
+  Component tests run in one of two environments. <strong>jsdom</strong> (or happy-dom) is a JavaScript simulation of the DOM that runs inside Node: it starts in milliseconds, runs in parallel and needs no browser, but it has <strong>no layout, no real CSS, no real events from a pointer, and gaps in newer web APIs</strong>. So in jsdom you cannot test that an element is visible because of CSS, that something scrolls, that a media query applies, or that focus behaves as in a browser. A <strong>real browser</strong> (Playwright component testing, Vitest browser mode, Cypress component testing, Storybook tests, VERIFY the current options) is slower to start but runs your component in a real engine, so layout, CSS, focus and events are real. <a class="figref" href="#f7-jsdom"></a> compares them.
+</p>
+<figure class="diagram" id="f7-jsdom">
+  <table class="stack">
+    <thead><tr><th></th><th>jsdom or happy-dom</th><th>Real browser</th></tr></thead>
+    <tbody>
+      <tr><td>Speed</td><td>Very fast, parallel, no browser to start</td><td>Slower to start. Fine for hundreds of tests</td></tr>
+      <tr><td>Layout, CSS, scrolling, media queries</td><td>Not simulated</td><td>Real</td></tr>
+      <tr><td>Focus and keyboard behaviour</td><td>Approximate</td><td>Real</td></tr>
+      <tr><td>Newer web APIs</td><td>May be missing, so you add polyfills or mocks</td><td>As in the browser you test</td></tr>
+      <tr><td>Accessibility rules that need styles (contrast, visibility)</td><td>Cannot run</td><td>Can run (Chapter 6)</td></tr>
+      <tr><td>Best for</td><td>Most component logic: forms, states, text, calls</td><td>Layout-dependent, focus-heavy and visual components, such as dialogs, menus and virtualised lists</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Where to run component tests: a simulated DOM or a real browser</figcaption>
+</figure>
+<p>
+  A sensible split: run most component tests in jsdom for speed, and run the components whose behaviour depends on a real engine (dialogs, comboboxes, anything that measures or scrolls) in a real browser. The component test in <code>test-levels.js</code> ran in real Chromium and took about 99 ms per test including a fresh page, which is cheap enough for the components that need it.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What does "test behaviour, not implementation" mean, and why does it matter?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Test what a user sees and does, not how the component is built. Tests that depend on internals break on every refactor, even when nothing changed for users.</p>
+<ul>
+  <li><strong>Behaviour:</strong> find a field by its label, press a button by its name, assert on visible text, enabled state, focus or a message.</li>
+  <li><strong>Implementation:</strong> asserting on state variables, class names, DOM paths, the number of renders or which internal method ran.</li>
+  <li><strong>Why it matters:</strong> behaviour tests survive refactors, so a failure means a real change. Implementation tests create noise, and people learn to ignore or delete them.</li>
+  <li><strong>The exception:</strong> outgoing calls, such as an <code>onCheckout</code> prop or a request, are part of the component's contract and are fine to assert.</li>
+</ul>
+<p><strong>Evidence.</strong> In my test, a harmless refactor (new class names, a new wrapper, a renamed test id) broke three of four ways to find a button. Only the query by role and name still passed.</p>
+<p><strong>Bonus.</strong> Queries by role and name double as accessibility checks, since a control with no role or name is also invisible to a screen reader.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>When is a test id acceptable? (As a last resort, for something with no accessible role or text, such as a container.)</li>
+  <li>Does this mean never test internals? (Test internals through their public effect. Pure helper functions can be tested directly.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What is the order of preference for queries in Testing Library, and why?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Role with name first, then label, placeholder, text, display value, alt text and title, and a test id last. The order goes from how a user or assistive technology finds things to what only a developer can see.</p>
+<ul>
+  <li><strong><code>getByRole</code> with a name:</strong> the best choice, since it matches how screen readers expose the page, and it fails if a control lacks a role or name.</li>
+  <li><strong><code>getByLabelText</code>:</strong> for form fields, which also checks that the label is wired to the input.</li>
+  <li><strong><code>getByText</code>:</strong> for plain content.</li>
+  <li><strong><code>getByTestId</code>:</strong> a last resort when nothing visible identifies the element.</li>
+  <li><strong>Variants:</strong> <code>getBy</code> throws when missing, <code>queryBy</code> returns null (use it to assert absence), <code>findBy</code> waits for async updates.</li>
+</ul>
+<p><strong>Related.</strong> Prefer <code>userEvent</code> to <code>fireEvent</code>, since it performs the whole sequence of events a real interaction produces. Playwright's locators follow the same order.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you assert that something is not there? (<code>queryBy</code> and expect null, or <code>waitForElementToBeRemoved</code> for something that disappears.)</li>
+  <li>What if two buttons have the same name? (Narrow with <code>within</code>, or fix the markup: duplicate names are also confusing to screen reader users.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you mock APIs in component tests, and why mock at the network?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Intercept requests at the network boundary with Mock Service Worker (or <code>page.route</code> in Playwright), so the app code runs unchanged and your real client, URLs and parsing are exercised.</p>
+<ul>
+  <li><strong>Handlers:</strong> <code>http.get('/api/orders', () =&gt; HttpResponse.json([...]))</code>. Per-test overrides produce errors, empty lists and slow answers.</li>
+  <li><strong>States:</strong> success, empty, 500, network failure, invalid JSON, 401 and retry. Hold a response behind a promise to test the loading state without a sleep.</li>
+  <li><strong>Strictness:</strong> set unhandled requests to fail, so a URL typo breaks the test.</li>
+  <li><strong>Reuse:</strong> the same handlers can serve Storybook and development.</li>
+  <li><strong>Risk:</strong> handlers can drift from the real API, so add contract tests.</li>
+</ul>
+<p><strong>Evidence.</strong> My app had a URL typo. Mocking the API function passed, and mocking the network failed, which was the right result. I also tested six screen states this way and each was correct.</p>
+<p><strong>Alternatives.</strong> Angular's <code>HttpTestingController</code> for Angular HTTP, or an injected client for pure unit tests.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you keep mocks close to the real API? (Generate them from an OpenAPI schema or record real responses, and verify with contract tests.)</li>
+  <li>Do you mock in end-to-end tests? (Only third-party services and hard-to-trigger errors. The rest should be real.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. jsdom or a real browser for component tests? What are the limits of jsdom?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> jsdom for most tests, because it is fast, and a real browser for components that depend on layout, focus or real events.</p>
+<ul>
+  <li><strong>jsdom strengths:</strong> starts in milliseconds, runs in parallel, needs no browser, enough for forms, states, text and calls.</li>
+  <li><strong>jsdom limits:</strong> no layout (no sizes, no scrolling, no <code>getBoundingClientRect</code> values), no real CSS (visibility, media queries), approximate focus, missing newer APIs, no contrast checks.</li>
+  <li><strong>Real browser:</strong> Playwright or Vitest browser mode, Cypress component tests or Storybook tests run in a real engine, so dialogs, menus, virtualised lists and anything measured behave as for users.</li>
+  <li><strong>Split:</strong> keep most tests in jsdom, and move the layout- and focus-heavy components to a browser.</li>
+</ul>
+<p><strong>Evidence.</strong> In my test, a component test in real Chromium took about 99 ms including a fresh page. That is affordable for the components that need it.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you test something that depends on size, in jsdom? (Mock the measurement, or move that test to a real browser.)</li>
+  <li>Can jsdom run axe? (Many rules, but not those that need layout or styles, such as contrast.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 7.4 -->
+<h2 id="s7-e2e">End-to-end testing</h2>
+<p class="overview">End-to-end tests drive the real application in a real browser through a complete user journey. They give the most confidence and cost the most, so they need discipline. This topic compares Playwright, Cypress and Selenium, explains selectors and automatic waiting, shows the main causes of flaky tests and how to fix them, covers test data and isolation, and explains parallelisation and sharding.</p>
+
+<h3 id="s7-e2e-tools">Playwright, Cypress and Selenium</h3>
+<p>
+  Three tools cover most end-to-end testing for the web. <strong>Playwright</strong> (Microsoft) controls Chromium, Firefox and WebKit from outside the browser, in JavaScript, TypeScript, Python, Java and .NET, with built-in auto-waiting, parallel workers, tracing and mobile emulation. <strong>Cypress</strong> runs <em>inside</em> the browser next to your app, which gives a very friendly interactive runner with time-travel debugging and automatic retries, at the cost of some architectural limits. <strong>Selenium</strong> is the oldest and most general: it speaks the WebDriver standard to any browser from many languages, and is common in large organisations with mixed stacks, but needs more set-up for waiting and reporting. <a class="figref" href="#f7-e2e-tools"></a> compares them.
+</p>
+<figure class="diagram" id="f7-e2e-tools">
+  <table class="stack">
+    <thead><tr><th></th><th>Playwright</th><th>Cypress</th><th>Selenium (WebDriver)</th></tr></thead>
+    <tbody>
+      <tr><td>How it works</td><td>Controls the browser from outside through its debugging protocol</td><td>Runs inside the browser with the app</td><td>Standard WebDriver protocol to a browser driver</td></tr>
+      <tr><td>Browsers</td><td>Chromium, Firefox, WebKit</td><td>Chromium family and Firefox, WebKit experimental (VERIFY)</td><td>All major browsers, real devices through grids</td></tr>
+      <tr><td>Waiting</td><td>Auto-waits before each action, web-first assertions retry</td><td>Retries commands and assertions automatically</td><td>Manual waits, explicit conditions</td></tr>
+      <tr><td>Parallelism</td><td>Built in: workers and sharding</td><td>Parallel runs need a service or CI set-up</td><td>Through Selenium Grid or a vendor</td></tr>
+      <tr><td>Debugging</td><td>Trace viewer, codegen, inspector, UI mode</td><td>Time-travel runner, video, screenshots</td><td>Depends on the framework around it</td></tr>
+      <tr><td>Multi-tab and multi-origin</td><td>Supported</td><td>Historically limited, improved over time (VERIFY)</td><td>Supported</td></tr>
+      <tr><td>Code style</td><td><code>async</code> and <code>await</code></td><td>Chained commands in a queue, no <code>await</code></td><td><code>async</code> in most bindings</td></tr>
+      <tr><td>Best for</td><td>New projects, cross-browser, speed, CI</td><td>Teams that value the interactive runner and component testing</td><td>Existing suites, unusual languages, real device farms</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Playwright, Cypress and Selenium compared (VERIFY current capabilities)</figcaption>
+</figure>
+<p>
+  The choice is less important than the habits. Whichever tool you use, the rules below make tests reliable. The Playwright Test file shows them in a checkout journey, and the Cypress file shows the same flow for comparison.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/checkout.spec.js"></code></pre>
+<pre><code class="language-javascript" data-src="07-testing/checkout.cy.js"></code></pre>
+
+<h3 id="s7-e2e-selectors">Selectors, actionability and web-first assertions</h3>
+<p>
+  End-to-end tests use the same <strong>query priority</strong> as component tests: locate by role, label and text, and use a test id only as a last resort. The second big idea is <strong>automatic waiting</strong>. Before Playwright clicks, it checks that the element is <strong>attached, visible, stable (not animating), enabled and not covered by another element</strong>, and retries until it is or a timeout passes (<a class="figref" href="#f7-actionability"></a>). Its assertions (<code>expect(locator).toHaveText(...)</code>) are <strong>web-first</strong>: they retry until they pass or time out, so you assert on the outcome you expect, and you never write a sleep to wait for it.
+</p>
+<figure class="diagram" id="f7-actionability">
+  <pre class="mermaid">
+flowchart TB
+  A["locator.click()"] -->|"find the element"| B{"Attached and visible?"}
+  B -->|"no, retry"| B
+  B -->|"yes"| C{"Stable, not animating?"}
+  C -->|"no, retry"| C
+  C -->|"yes"| D{"Enabled and not covered?"}
+  D -->|"no, retry"| D
+  D -->|"yes"| E["Click, then continue"]
+  B -->|"timeout"| F["Fail with the reason"]
+  </pre>
+  <figcaption>Actionability checks before a click: wait for the element to be ready, then act</figcaption>
+  <p class="credit">Concept: the auto-waiting and actionability checks described in the Playwright documentation ("Auto-waiting"). Redrawn from scratch, no image copied.</p>
+</figure>
+<figure class="diagram" id="f7-e2e-habits">
+  <table class="stack">
+    <thead><tr><th>Habit</th><th>Avoid</th><th>Prefer</th></tr></thead>
+    <tbody>
+      <tr><td>Finding elements</td><td>CSS paths and class names</td><td>Role, label and text locators</td></tr>
+      <tr><td>Waiting</td><td><code>waitForTimeout(2000)</code>, retry loops of your own</td><td>Auto-waiting actions and web-first assertions</td></tr>
+      <tr><td>Asserting</td><td>Read a value once, then compare</td><td><code>await expect(locator).toHaveText(...)</code>, which retries</td></tr>
+      <tr><td>Setting up</td><td>Click through the UI to create data in every test</td><td>Create state through an API or a fixture, then test the journey</td></tr>
+      <tr><td>Signing in</td><td>Log in through the UI in every test</td><td>Log in once, save the session state, reuse it</td></tr>
+      <tr><td>Third parties</td><td>Call real payment, maps, analytics</td><td>Route them to a stub, test the real integration separately</td></tr>
+      <tr><td>Scope</td><td>A giant test that covers a whole day of use</td><td>Short tests, one journey and one reason to fail each</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Habits that make end-to-end tests reliable</figcaption>
+</figure>
+
+<h3 id="s7-flaky">Flaky tests: causes and fixes</h3>
+<p>
+  A <strong>flaky test</strong> passes and fails on the same code. Flakiness is the main reason that teams stop trusting end-to-end tests: when a red build might be noise, people re-run until it goes green, and a real failure gets ignored. Most flakiness comes from a few causes (<a class="figref" href="#f7-flaky-causes"></a>), and almost all of them are <strong>test design problems, not tool problems</strong>.
+</p>
+<figure class="diagram" id="f7-flaky-causes">
+  <table class="stack">
+    <thead><tr><th>Cause</th><th>Symptom</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td>Guessing time (fixed sleeps)</td><td>Passes on a fast machine, fails when the backend is slow</td><td>Wait for the condition: auto-waiting and web-first assertions</td></tr>
+      <tr><td>Shared or leftover state</td><td>Passes alone, fails in a different order or in parallel</td><td>Each test creates and cleans its own data. Reset before each test</td></tr>
+      <tr><td>Real third parties and networks</td><td>Fails when a service is slow or down</td><td>Stub what you do not own, and test the integration in a separate, quarantined check</td></tr>
+      <tr><td>Animations and moving elements</td><td>A click lands on the wrong spot</td><td>Rely on the stable check, disable animations in test mode</td></tr>
+      <tr><td>Non-deterministic data (random, dates, order of results)</td><td>Assertions fail now and then</td><td>Seed or fix the data, fix the clock, sort before comparing</td></tr>
+      <tr><td>Fragile selectors</td><td>Fails after unrelated UI changes</td><td>Role, label and text locators</td></tr>
+      <tr><td>Resource limits on the CI machine</td><td>Timeouts under load</td><td>Fewer workers per machine, more machines, sensible timeouts</td></tr>
+      <tr><td>Races in the app itself</td><td>A real bug that appears only sometimes</td><td>Fix the app. A flaky test can be telling the truth</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Causes of flaky end-to-end tests and the fix for each</figcaption>
+</figure>
+<p>
+  The script reproduces the two most common causes, and runs each test 30 times against a server whose answer takes between 20 and 400 ms. A test that <strong>sleeps 200 ms and then reads the result</strong> failed in 18 of 30 runs. The same check written as <strong>wait until "Loaded" appears</strong> failed in none, because it waits exactly as long as needed. A "cart is empty" test that <strong>shares server state</strong> with an "add item" test failed in 11 of 30 runs, whenever the random order put the add first. With <strong>a reset before every test</strong> it failed in none.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/flaky-e2e.js"></code></pre>
+<figure class="diagram" id="f7-flaky-flow">
+  <pre class="mermaid">
+flowchart TB
+  A["A test failed, then passed on retry"] -->|"record it"| B["Quarantine: run it, do not block the build"]
+  B -->|"reproduce"| C["Run it 50 times, alone and in parallel"]
+  C -->|"fails alone?"| D["Timing or fragile locator: fix the wait"]
+  C -->|"fails only with others?"| E["Shared state: isolate the data"]
+  D -->|"fixed"| F["Bring it back, watch the retry rate"]
+  E -->|"fixed"| F
+  C -->|"cannot fix soon"| G["Delete it or cover the risk another way"]
+  </pre>
+  <figcaption>A process for flaky tests: quarantine, reproduce, find the cause, fix or delete</figcaption>
+</figure>
+<p>
+  The process matters as much as the fixes. <strong>Measure</strong> flakiness (the retry rate and the pass rate of each test over time), <strong>quarantine</strong> a flaky test so that it stops blocking others but still runs and is visible, <strong>give it an owner and a deadline</strong>, and <strong>delete</strong> tests that nobody will fix. Use <strong>traces</strong> (Playwright's trace viewer records the DOM, network and screenshots of each step) to see what happened in the failing run. Retries are a safety net, not a cure: a test that needs a retry is still wrong, and the next section shows how quickly small flake rates add up.
+</p>
+
+<h3 id="s7-data">Test data and isolation</h3>
+<p>
+  Most end-to-end pain is about data: a test needs a user with the right plan, a cart with two items, an order in a given state. <a class="figref" href="#f7-test-data"></a> compares the main ways to provide it. The rule that makes tests parallel and repeatable is <strong>isolation</strong>: each test owns its data and does not read or change anyone else's.
+</p>
+<figure class="diagram" id="f7-test-data">
+  <table class="stack">
+    <thead><tr><th>Approach</th><th>How</th><th>Strength</th><th>Weakness</th></tr></thead>
+    <tbody>
+      <tr><td>Create through the API or a test endpoint</td><td>A test sets up the user and cart with direct calls before opening the UI</td><td>Fast, precise, each test owns its data</td><td>Needs test-only endpoints or an admin API, kept out of production</td></tr>
+      <tr><td>A fresh database or schema per run or per worker</td><td>Seed a known dataset, throw it away afterwards</td><td>Strong isolation, repeatable</td><td>More infrastructure, slower start</td></tr>
+      <tr><td>Create through the UI</td><td>Click through sign-up and set-up</td><td>No special access</td><td>Slow and brittle. Use only for the journey under test</td></tr>
+      <tr><td>Shared fixed accounts</td><td>Everyone uses "test-user-1"</td><td>Easy to start</td><td>Order dependence, collisions in parallel runs. The classic source of flakiness</td></tr>
+      <tr><td>Mocked responses</td><td>Stub the API for the test</td><td>Total control, no backend needed</td><td>It is no longer end to end. Use for third parties and rare errors</td></tr>
+      <tr><td>Saved sign-in state</td><td>Log in once and reuse the cookies and storage</td><td>Removes the slowest repeated step</td><td>Session expiry, one account for many tests unless each worker has its own</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Ways to provide end-to-end test data, and their trade-offs</figcaption>
+</figure>
+<p>
+  Practical advice: generate unique values (an email with a random suffix) so that parallel tests do not collide, <strong>clean up</strong> what you created (or throw the environment away), freeze the clock when dates matter, and never let a test depend on data that someone changed by hand in a shared environment. Keep personal data out of test environments, since a copy of production data brings privacy and security obligations (Chapter 2).
+</p>
+
+<h3 id="s7-parallel">Parallelisation, sharding and run time</h3>
+<p>
+  End-to-end suites are slow, so most of the engineering is about running them in parallel without losing reliability. A <strong>worker</strong> is a process that runs tests, and tools run several at once on one machine. <strong>Sharding</strong> splits the suite across several machines (<code>--shard=2/4</code>). Both need <strong>independent tests</strong>, which is why isolation comes first. The simulation shows the effect on a suite of 240 tests (about 27 minutes of work if run one after another): two workers cut it to 14 minutes, four to 7, eight to 3.5 and sixteen to 1.8, close to a straight line, until the slowest test or file sets a floor. Running tests of a file together costs a little more in start-up time, and a few very long tests make the schedule uneven, so splitting long tests is as valuable as adding machines.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/parallel-sim.js"></code></pre>
+<p>
+  The second half of the output is the argument for fixing flakiness and not for relying on retries. A suite fails if <strong>any</strong> test fails, so small flake rates multiply: with 200 tests that each fail 1% of the time for no reason, 87% of runs fail without a real bug. Two retries bring that to about 0.02%, and the build looks healthy, but each retried test still ran three times, so the suite is slower and the flaky tests are hidden. The configuration file shows the settings that belong together: parallel workers, a fixed number on CI, one retry on CI only, <code>forbidOnly</code> to catch a stray <code>test.only</code>, traces recorded on the first retry, three browser engines and a mobile profile.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/playwright.config.js"></code></pre>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Playwright, Cypress or Selenium: how do you choose?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> For a new project I choose Playwright, for its auto-waiting, three browser engines, built-in parallelism and tracing. Cypress is a good choice for teams that value its interactive runner, and Selenium for existing suites and real device farms.</p>
+<ul>
+  <li><strong>Playwright:</strong> controls Chromium, Firefox and WebKit from outside the browser, auto-waits, shards, records traces, supports several tabs and origins.</li>
+  <li><strong>Cypress:</strong> runs inside the browser, with a very good time-travel runner and automatic retries, but with architectural limits and a command queue instead of <code>await</code>.</li>
+  <li><strong>Selenium:</strong> the WebDriver standard, many languages, huge existing base, more work for waiting and reporting.</li>
+  <li><strong>Criteria:</strong> browser coverage (Safari matters), team language, debugging experience, parallel run cost, the existing suite and who maintains it.</li>
+</ul>
+<p><strong>What matters more.</strong> Habits: role-based locators, waiting for conditions, isolated data, stubbed third parties and short tests. A badly written Playwright suite is as flaky as a badly written Selenium one.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why does Safari coverage need WebKit? (Emulating a phone in Chromium changes the viewport, not the rendering engine.)</li>
+  <li>Can you mix them? (Yes, but one tool per suite is easier to maintain.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What makes an end-to-end test flaky, and how do you fix it?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> The causes are mostly test design problems: guessing time, sharing state, depending on third parties, animations, random data and fragile selectors. The fix is to wait for conditions, isolate data, stub what you do not own and use stable locators.</p>
+<ul>
+  <li><strong>Fixed sleeps:</strong> replace with auto-waiting and web-first assertions. In my test a 200 ms sleep failed 18 of 30 runs against a backend of 20 to 400 ms, and waiting for the text failed none.</li>
+  <li><strong>Shared state:</strong> reset or create data per test. A test that shared server state failed 11 of 30 runs with random order, and none with a reset.</li>
+  <li><strong>Third parties:</strong> stub payments, maps and analytics, and test the real integration separately.</li>
+  <li><strong>Animation and data:</strong> rely on the stable check, disable animations, fix the clock and seeds.</li>
+  <li><strong>Process:</strong> measure, quarantine, assign an owner, fix or delete. Use traces to see the failing run.</li>
+</ul>
+<p><strong>Caution.</strong> A flaky test can be a real race in the app, so check before blaming the test. And do not hide flakiness behind retries: they slow the suite and mask the problem.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you find the cause? (Run it many times, alone and in parallel, and read the trace of a failure.)</li>
+  <li>When do you delete a test? (When it is flaky, nobody will fix it and its risk is covered elsewhere.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you manage test data, and how do you speed up a slow end-to-end suite?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Give every test its own data, created through an API or a fixture, and run tests in parallel across workers and machines. Fewer, shorter tests and saved sign-in state cut the rest.</p>
+<ul>
+  <li><strong>Data:</strong> create state through the API or a test endpoint, with unique values, and clean up or discard the environment. Avoid shared accounts, which cause order dependence.</li>
+  <li><strong>Sign-in:</strong> log in once, save the session state and reuse it, instead of logging in through the UI in every test.</li>
+  <li><strong>Parallel:</strong> workers on one machine and shards across machines. In my simulation, 240 tests took about 27 minutes in sequence, 7 with four workers and under 2 with sixteen.</li>
+  <li><strong>Limits:</strong> the slowest test or file sets a floor, so split long tests.</li>
+  <li><strong>Reduce:</strong> keep end-to-end tests for critical journeys, and move the rest down to component tests.</li>
+  <li><strong>Order:</strong> run fast checks first, and run end-to-end tests only if they pass.</li>
+</ul>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How many workers? (As many as the machine and the app under test can handle without timeouts. More workers can cause flakiness through load.)</li>
+  <li>What about test environments? (A dedicated, resettable one, with stubbed third parties and no real personal data.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. How do auto-waiting and web-first assertions work, and why not use sleeps?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Before an action, the tool checks that the element is attached, visible, stable, enabled and not covered, retrying until it is or the timeout expires. Web-first assertions retry in the same way until the expected state appears.</p>
+<ul>
+  <li><strong>Actionability:</strong> the checks run before every click, fill or check. A failure message says which check failed.</li>
+  <li><strong>Web-first assertions:</strong> <code>await expect(page.getByRole('status')).toHaveText('Total: 50.99')</code> polls until it passes, or fails with the last value.</li>
+  <li><strong>Why not sleeps:</strong> a short sleep is flaky when the system is slow, and a long one makes every test slow even when the system is fast. A condition waits exactly as long as needed.</li>
+  <li><strong>Loading states:</strong> hold a mocked response until the test has checked, then release it.</li>
+</ul>
+<p><strong>Also.</strong> Do not read a value once and compare (<code>expect(await el.textContent())</code>), since it checks a single instant. Use the retrying assertion.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if the element is covered by a banner? (The check retries and then fails with the reason. Fix the page, or dismiss the banner in a fixture.)</li>
+  <li>What is the default timeout? (Set per assertion and per test. Keep it generous in CI, and do not raise it to hide a slow page.)</li>
+</ul>
+</div>
+</div>
