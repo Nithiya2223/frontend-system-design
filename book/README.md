@@ -2,6 +2,52 @@
 
 Print-ready book (A4, PDF). Chapters are HTML files. One command builds every chapter PDF and the full book.
 
+## Quick start: get the complete PDF of the book
+
+You need Node.js 18 or newer, git and an internet connection for the first install.
+
+```bash
+# 1. Get the project
+git clone https://github.com/Nithiya2223/frontend-system-design.git
+cd frontend-system-design/book
+
+# 2. Install once (downloads Mermaid, highlight.js, Playwright and the Chromium browser)
+npm install
+npx playwright install chromium
+
+# 3. Build every chapter and the full book (takes a few minutes)
+npm run build
+```
+
+The result is in `book/output/`:
+
+| File | What it is |
+| --- | --- |
+| `Frontend-System-Design-Book.pdf` | The complete book: cover, table of contents with page numbers, list of figures, all chapters, diagrams drawn |
+| `Chapter-01-networking.pdf` ... `Chapter-06-accessibility.pdf` | One PDF per chapter |
+
+If the build stops, it prints which check failed (for example a diagram that is too wide, a figure that is never referenced, or a table that splits across pages). Fix that item and run `npm run build` again.
+
+**Preview PDFs without diagrams.** The files named `PREVIEW-...-NO-DIAGRAMS.pdf` in `output/` are committed to the repository. They were made without Mermaid, so each diagram shows as its source text. They are useful for reading the text and checking page numbers, and are not the final book.
+
+**Troubleshooting**
+
+| Problem | What to do |
+| --- | --- |
+| `npx playwright install chromium` fails or Chromium is missing | Run it again with internet access. On Linux add `--with-deps` |
+| A Chromium is already installed elsewhere | Set `CHROMIUM_PATH=/path/to/chromium` before `npm run build` |
+| `npm run build` fails with a message | The build checks its own work. Read the message, fix the named item and rebuild |
+| The `node` version is too old | Install Node 18 or newer (`node -v` shows it) |
+
+**Run the code examples.** Each chapter has runnable examples in `book/code/<chapter>/`, with a `README.md` that lists them.
+
+```bash
+cd code/06-accessibility
+npm install
+npx playwright install chromium     # only the browser demos need this
+node a11y-tree.js
+```
+
 ## Install (once)
 
 ```bash
