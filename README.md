@@ -1,6 +1,6 @@
 # Frontend System Design: Interview Revision Guide
 
-A print-ready book (A4 PDF) for frontend developers preparing for system design interviews. Six chapters so far: Networking, Security, Performance, Database and Caching, Logging and Monitoring, and Accessibility. Each chapter has diagrams, runnable code, comparison tables, interview questions with follow-ups, scenario questions and a cheat sheet.
+A print-ready book (A4 PDF) for frontend developers preparing for system design interviews. Seven chapters so far: Networking, Security, Performance, Database and Caching, Logging and Monitoring, Accessibility, and Testing. Each chapter has diagrams, runnable code, comparison tables, interview questions with follow-ups, scenario questions and a cheat sheet.
 
 ## Get the complete PDF
 
@@ -28,6 +28,7 @@ Preview PDFs without drawn diagrams (`PREVIEW-...-NO-DIAGRAMS.pdf`) are already 
 | 4 | Database and Caching |
 | 5 | Logging and Monitoring |
 | 6 | Accessibility |
+| 7 | Testing |
 
 ## Working on the book
 

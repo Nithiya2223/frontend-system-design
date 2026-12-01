@@ -216,3 +216,47 @@ Legal dates and scope; the global disability estimate; screen reader survey data
 Ran and produced the results quoted: contrast, a11y-tree, semantic-vs-div, keyboard-widgets (with tabs-widget), hiding-content, form-a11y, live-regions (with announcer), focus-modal, spa-route-focus, media-preferences, reflow-zoom, mini-audit (with bad-page and good-page), combobox-test (with combobox). The browser demos read Chrome's accessibility tree and drive the keyboard. They cannot hear a screen reader.
 Syntax-checked only: eslint.config.js, storybook-a11y.js, playwright-axe.spec.js.
 Not parsed or run (no JSX, TypeScript or npm): Dialog.jsx, route-focus.jsx, angular-a11y.ts, jest-axe.test.js, a11y-ci.yml.
+
+## Chapter 7: Testing
+
+All prose, code and diagrams are original. Facts below describe public documentation and well-known writing on testing, and several pages were not opened from the sandbox, so details are marked VERIFY in the text.
+
+### Facts and where they come from
+| Fact in the chapter | Source (VERIFY before quoting in writing) |
+|---|---|
+| The test pyramid: many fast unit tests, fewer service tests, few end-to-end tests | Martin Fowler "TestPyramid"; Ham Vocke "The Practical Test Pyramid" (martinfowler.com) |
+| The testing trophy: static analysis at the base, mostly integration tests, "write tests that resemble how the software is used" | Kent C. Dodds "The Testing Trophy and Testing Classifications" and "Write tests. Not too many. Mostly integration" |
+| Query priority (role, label, text, then test id) and behaviour over implementation | Testing Library "Guiding Principles" and "About Queries" |
+| Actionability checks (attached, visible, stable, enabled, not covered), web-first assertions, traces, sharding, `toHaveScreenshot` | Playwright documentation: "Auto-waiting", "Best Practices", "Visual comparisons", "Trace Viewer" |
+| Mocking at the network boundary, `onUnhandledRequest` | Mock Service Worker documentation |
+| Consumer-driven contracts, broker, "can I deploy" | Pact documentation; Ian Robinson "Consumer-Driven Contracts" (martinfowler.com) |
+| Feature toggles and canary releases | Pete Hodgson "Feature Toggles", Danilo Sato "CanaryRelease" (martinfowler.com). Page titles marked VERIFY |
+| Mutation testing as a check of test quality | Stryker Mutator documentation |
+| Automated accessibility tools find a part of the problems (a third to a half) | See Chapter 6 sources. Marked VERIFY and hedged |
+| Ten-minute target for a pull request pipeline | Common practice, not a standard. Marked VERIFY |
+| Cypress browser support and multi-origin limits, Chromatic and cloud device service features | Vendor documentation. Not re-checked. Marked VERIFY |
+
+### Concept credits for redrawn diagrams
+Every diagram was drawn again from scratch (Mermaid, inline SVG or a table). No image was copied or embedded. License status of the originals was not checked.
+
+| Figure (chapter 7) | Idea taken from |
+|---|---|
+| Pyramid and trophy shapes and table | Martin Fowler "TestPyramid", Kent C. Dodds "The Testing Trophy" |
+| Mocking layers | Mock Service Worker documentation, Kent C. Dodds on mocking |
+| Behaviour against implementation, query order | Testing Library documentation |
+| Actionability checks | Playwright documentation "Auto-waiting" |
+| Visual regression loop | Playwright "Visual comparisons", Chromatic documentation |
+| Storybook flow | Storybook interaction testing and Chromatic documentation |
+| Accessibility checks by level | W3C WAI "Evaluating Web Accessibility", axe-core documentation |
+| Contract testing flow | Ian Robinson and Martin Fowler "Consumer-Driven Contracts", Pact documentation |
+| Test pipeline | Humble and Farley "Continuous Delivery", Martin Fowler on deployment pipelines |
+| Production techniques table | Pete Hodgson "Feature Toggles", Danilo Sato "CanaryRelease" |
+
+### Items marked VERIFY in Chapter 7
+Tool capabilities and pricing (Cypress, Chromatic, Percy, cloud device services, Playwright and Storybook option names); library API names and versions (Vitest, Jest, MSW v2, Testing Library, Pact JS, Storybook CSF 3 and `@storybook/test`); GitHub Actions versions and flags; the ten-minute pipeline target; the share of accessibility problems that automation finds; article titles by Fowler, Hodgson, Sato and others; every external link.
+
+### Code verification for Chapter 7 (Node 22, Playwright 1.62 with Chromium only, sandbox without network)
+Ran and produced the results quoted: cart.test.js (10 pass), mocking.test.js (5 pass) with debounce.js and search-controller.js, weak.test.js with Node coverage (cart.js 100% lines, branches and functions), mutation-demo.js (weak 10%, strong 90%), snapshot-brittle.test.js (3 pass, 1 expected failure), test-levels.js, selectors.js, network-mocking.js, flaky-e2e.js, parallel-sim.js (seeded simulation), png-diff.js with visual-diff.js, contract-test.js, cross-device.js (emulation in Chromium, no WebKit or Firefox).
+Syntax-checked only (`node --input-type=module --check`): vitest.config.js, msw-handlers.js, playwright.config.js, checkout.spec.js, Button.stories.js, pact-consumer.test.js. checkout.cy.js was checked with `node --check`.
+Not parsed or run (no JSX, TypeScript, YAML tooling or npm): Cart.test.jsx, cart.component.spec.ts, ci-tests.yml.
+Jest, Vitest, Testing Library, MSW, Cypress, Storybook, Chromatic and Pact were not installed, so the unit-test demos use `node:test`, whose `mock.fn`, `mock.method` and `mock.timers` work like their Jest and Vitest counterparts.

@@ -889,6 +889,7 @@ flowchart TB
   <li><strong>Why not sleeps:</strong> a short sleep is flaky when the system is slow, and a long one makes every test slow even when the system is fast. A condition waits exactly as long as needed.</li>
   <li><strong>Loading states:</strong> hold a mocked response until the test has checked, then release it.</li>
 </ul>
+<p><strong>In practice.</strong> I keep the default timeouts generous on CI and never raise one just to make a slow test pass, since a long wait usually points to a real problem in the page or the test.</p>
 <p><strong>Also.</strong> Do not read a value once and compare (<code>expect(await el.textContent())</code>), since it checks a single instant. Use the retrying assertion.</p>
 <p><strong>Follow-ups interviewers ask.</strong></p>
 <ul class="followups">

@@ -24,7 +24,7 @@ The result is in `book/output/`:
 | File | What it is |
 | --- | --- |
 | `Frontend-System-Design-Book.pdf` | The complete book: cover, table of contents with page numbers, list of figures, all chapters, diagrams drawn |
-| `Chapter-01-networking.pdf` ... `Chapter-06-accessibility.pdf` | One PDF per chapter |
+| `Chapter-01-networking.pdf` ... `Chapter-07-testing.pdf` | One PDF per chapter |
 
 If the build stops, it prints which check failed (for example a diagram that is too wide, a figure that is never referenced, or a table that splits across pages). Fix that item and run `npm run build` again.
 
@@ -149,3 +149,6 @@ Source: `src/chapters/05-logging-monitoring.html`. Runnable examples: `code/05-l
 
 ## Chapter 6 (Accessibility)
 Source: `src/chapters/06-accessibility.html`. Runnable examples: `code/06-accessibility/` (see its README). Preview PDFs without rendered diagrams: `output/PREVIEW-Chapter-06-accessibility-NO-DIAGRAMS.pdf` and `output/PREVIEW-Frontend-System-Design-Book-NO-DIAGRAMS.pdf` (Chapters 1 to 6). The real PDFs need `npm install && npm run build` on a machine with npm access.
+
+## Chapter 7 (Testing)
+Source: `src/chapters/07-testing.html`. Runnable examples: `code/07-testing/` (see its README). Preview PDFs without rendered diagrams: `output/PREVIEW-Chapter-07-testing-NO-DIAGRAMS.pdf` and `output/PREVIEW-Frontend-System-Design-Book-NO-DIAGRAMS.pdf` (Chapters 1 to 7). The real PDFs need `npm install && npm run build` on a machine with npm access.
