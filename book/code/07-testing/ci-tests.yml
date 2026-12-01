@@ -1,0 +1,33 @@
+# .github/workflows/tests.yml: a test pipeline with fast checks first and slow checks later. Not run here. VERIFY action versions and flags.
+name: tests
+on: { pull_request: {}, push: { branches: [main] } }
+jobs:
+  fast:                                    # runs on every pull request, finishes in a few minutes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx eslint . --max-warnings 0      # static analysis: the base of the trophy
+      - run: npx tsc --noEmit                   # types are tests too
+      - run: npx vitest run --coverage          # unit and component tests
+  e2e:
+    needs: fast                            # do not spend browser minutes if the fast checks fail
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { shard: [1, 2, 3, 4] } }          # four machines, each runs a quarter of the tests
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci && npx playwright install --with-deps
+      - run: npx playwright test --shard=${{ matrix.shard }}/4
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: traces-${{ matrix.shard }}, path: test-results/ }      # traces and screenshots of failures
+  visual:
+    needs: fast
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci && npx chromatic --project-token=${{ secrets.CHROMATIC_PROJECT_TOKEN }}

@@ -42,36 +42,36 @@
     },
     {
       "number": 7,
+      "title": "Testing",
+      "slug": "testing",
+      "status": "done",
+      "note": "Test strategy, unit, component, end-to-end, visual, contract, CI and the interview. Accessibility and performance testing are cross-referenced to Chapters 6 and 3."
+    },
+    {
+      "number": 8,
       "title": "Rendering Patterns: CSR, SSR, SSG, ISR",
       "slug": "rendering-patterns",
       "status": "planned",
       "note": "Chapter 3 topic 'Rendering patterns' already compares CSR, SSR, SSG, ISR, streaming, islands and RSC. Make this chapter framework-specific implementation depth, or merge it."
     },
     {
-      "number": 8,
+      "number": 9,
       "title": "Component and Application Architecture",
       "slug": "app-architecture",
       "status": "planned"
     },
     {
-      "number": 9,
+      "number": 10,
       "title": "Micro-Frontends and Monorepos",
       "slug": "micro-frontends",
       "status": "planned"
     },
     {
-      "number": 10,
+      "number": 11,
       "title": "Internationalization and Localization",
       "slug": "i18n",
       "status": "planned",
-      "note": "Accessibility is now in Chapter 6, so this chapter covers i18n and l10n only (locale, plural rules, RTL, dates and numbers, translation workflow)."
-    },
-    {
-      "number": 11,
-      "title": "Testing and Quality",
-      "slug": "testing",
-      "status": "planned",
-      "note": "Monitoring is in Chapter 5 and accessibility testing in Chapter 6, so this chapter covers the testing strategy."
+      "note": "Accessibility is in Chapter 6, so this chapter covers i18n and l10n only (locale, plural rules, RTL, dates and numbers, translation workflow)."
     },
     {
       "number": 12,
