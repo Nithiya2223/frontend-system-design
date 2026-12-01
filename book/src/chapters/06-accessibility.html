@@ -1,0 +1,969 @@
+<h1>Chapter 6: Accessibility</h1>
+
+<h2 class="part">Chapter at a glance</h2>
+
+<ol>
+  <li>Accessibility (a11y) means people with <strong>different abilities, devices and situations</strong> can use your product. It is not a feature for a small group: about one in six people lives with a significant disability, and everyone has temporary or situational limits, such as a broken arm or bright sunlight.</li>
+  <li>The standard is <strong>WCAG</strong> (currently 2.2), built on four principles: <strong>perceivable, operable, understandable, robust</strong>. Most laws point to WCAG 2.1 or 2.2 level AA.</li>
+  <li>Most failures have the same causes: <strong>non-semantic markup</strong> (a clickable <code>div</code>), <strong>missing keyboard support</strong>, <strong>no focus management</strong> in single-page apps, <strong>low contrast</strong> and <strong>missing names and labels</strong>. Use native HTML first and ARIA only to fill gaps.</li>
+  <li>Automated tools find only part of the problems. You need <strong>keyboard testing, a screen reader pass and zoom checks</strong> too, and the checks belong in CI, the design system and the definition of done.</li>
+  <li>In an interview, say how you build accessibility <strong>in</strong>: native elements, a tested component library, focus rules for routes and dialogs, contrast tokens, automated and manual tests.</li>
+</ol>
+
+<table>
+  <caption>Key terms</caption>
+  <thead><tr><th>Term</th><th>Meaning in one line</th></tr></thead>
+  <tbody>
+    <tr><td>a11y</td><td>Short for accessibility: "a", 11 letters, "y".</td></tr>
+    <tr><td>Assistive technology (AT)</td><td>Software or devices that people use to operate a computer: screen readers, magnifiers, voice control, switches.</td></tr>
+    <tr><td>Accessibility tree</td><td>The browser's simplified view of the page (roles, names, states) that assistive technology reads.</td></tr>
+    <tr><td>Accessible name</td><td>The text that identifies a control to assistive technology, such as the label of a button.</td></tr>
+    <tr><td>ARIA</td><td>Attributes that add roles, states and properties to HTML when native elements are not enough.</td></tr>
+    <tr><td>WCAG</td><td>Web Content Accessibility Guidelines: the W3C success criteria, at levels A, AA and AAA.</td></tr>
+    <tr><td>Focus</td><td>The element that receives keyboard input right now.</td></tr>
+    <tr><td>Live region</td><td>A part of the page whose changes a screen reader announces.</td></tr>
+    <tr><td>Contrast ratio</td><td>How different the text and background colours are, from 1:1 to 21:1.</td></tr>
+  </tbody>
+</table>
+
+<aside class="callout key-idea">
+  <p>Every example in this chapter has a runnable script that shows the inaccessible version and the accessible version, and reads Chrome's accessibility tree, which is what screen readers receive. A script cannot hear a screen reader, so it checks the markup and behaviour that a screen reader relies on. Always finish with a real screen reader pass. Security of storage and tokens is in Chapter 2, performance in Chapter 3 and monitoring in Chapter 5, and this chapter links to them where they meet accessibility.</p>
+</aside>
+
+<h2 class="part newpage">Core concepts</h2>
+
+<!-- ======================================================================= 6.1 -->
+<h2 id="s6-overview">Accessibility overview</h2>
+<p class="overview">This topic defines accessibility and who it serves, gives the business and legal reasons to care, introduces WCAG 2.2 with its four principles and three conformance levels, and explains why accessibility is a frontend system design concern and not a late-stage fix.</p>
+
+<h3 id="s6-who">What accessibility is and who it serves</h3>
+<p>
+  <strong>Accessibility</strong> is the quality of a product that lets people with a wide range of abilities use it, with the tools they choose. The disabilities that matter for web design fall into five groups (<a class="figref" href="#f6-groups"></a>). People often think only of blindness, but the largest groups by number are low vision, colour blindness, hearing loss and cognitive differences, and many people have more than one.
+</p>
+<figure class="diagram" id="f6-groups">
+  <table class="stack">
+    <thead><tr><th>Group</th><th>Examples</th><th>How they use the web</th><th>What helps</th></tr></thead>
+    <tbody>
+      <tr><td>Visual</td><td>Blindness, low vision, colour blindness</td><td>Screen reader, magnifier, large text, high contrast, braille display</td><td>Semantic structure, text alternatives, contrast, zoom and reflow</td></tr>
+      <tr><td>Motor</td><td>Tremor, paralysis, missing limb, repetitive strain injury</td><td>Keyboard only, switch device, voice control, eye tracking, head pointer</td><td>Full keyboard operation, large targets, no time limits, no precise gestures</td></tr>
+      <tr><td>Auditory</td><td>Deafness, hearing loss</td><td>Captions, transcripts, visual alerts</td><td>Captions and transcripts, no sound-only information</td></tr>
+      <tr><td>Cognitive and learning</td><td>Dyslexia, ADHD, memory difficulty, autism, anxiety</td><td>Reader modes, spell check, extra time, calm interfaces</td><td>Plain language, consistent layout, clear errors, no flashing or surprises</td></tr>
+      <tr><td>Speech and seizure related</td><td>Speech difficulty, photosensitive epilepsy</td><td>Text instead of voice, reduced motion</td><td>Alternatives to voice input, no flashing content, respect for reduced motion</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Groups of disability, the tools they use and the design that helps each</figcaption>
+</figure>
+<p>
+  Disability is not always permanent. The <strong>inclusive design</strong> view, from Microsoft's inclusive design toolkit, says that the same limit appears in three forms: <em>permanent</em> (one arm), <em>temporary</em> (an arm in a cast) and <em>situational</em> (a parent holding a baby in one arm). <a class="figref" href="#f6-spectrum"></a> shows the idea. The consequence is practical: a feature built for the permanent case, such as full keyboard operation or captions, is also used by the temporary and situational ones, which is why accessibility improvements tend to help everyone.
+</p>
+<figure class="diagram" id="f6-spectrum">
+  <table class="stack">
+    <thead><tr><th>Ability</th><th>Permanent</th><th>Temporary</th><th>Situational</th></tr></thead>
+    <tbody>
+      <tr><td>Seeing</td><td>Blind</td><td>Cataract surgery, eye drops</td><td>Bright sunlight on the screen, driving</td></tr>
+      <tr><td>Hearing</td><td>Deaf</td><td>Ear infection</td><td>Noisy cafe, a sleeping baby, no headphones</td></tr>
+      <tr><td>Using hands</td><td>One arm</td><td>Arm in a cast</td><td>Carrying a child, a shopping bag in one hand</td></tr>
+      <tr><td>Speaking</td><td>Non-verbal</td><td>Laryngitis</td><td>Heavy accent for a voice assistant, a quiet library</td></tr>
+      <tr><td>Thinking and remembering</td><td>Memory disability</td><td>Concussion, medication</td><td>Stress, lack of sleep, distraction</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The same limit as permanent, temporary and situational</figcaption>
+  <p class="credit">Concept: the permanent, temporary and situational spectrum from Microsoft's Inclusive Design toolkit. Redrawn from scratch as a new table, nothing copied.</p>
+</figure>
+<p>
+  The tools themselves are worth knowing, because each puts different demands on your code: <strong>screen readers</strong> (NVDA, JAWS, VoiceOver, TalkBack) read the accessibility tree aloud or as braille, <strong>screen magnifiers</strong> and browser zoom enlarge the page, <strong>voice control</strong> (Dragon, Voice Control) clicks by saying the visible name of a control, <strong>switch devices</strong> step through the focusable elements one by one, and <strong>keyboard-only</strong> use is common for people with and without disabilities. Note that voice control and switches depend on the same things as screen readers: real controls with names that match what is on screen.
+</p>
+
+<h3 id="s6-why">Business and legal reasons</h3>
+<p>
+  The business case has four parts. <strong>Reach</strong>: the World Health Organization estimates that about 1.3 billion people, around one in six, live with a significant disability (VERIFY the current figure). <strong>Law</strong>: more and more countries require it, with real lawsuits and fines (<a class="figref" href="#f6-laws"></a>). <strong>Search and quality</strong>: semantic headings, text alternatives and clear structure also help search engines, and accessible code tends to be simpler and better tested. <strong>Everyone benefits</strong>: captions, keyboard shortcuts, good contrast and clear forms help the permanent, temporary and situational cases alike.
+</p>
+<figure class="diagram" id="f6-laws">
+  <table class="stack">
+    <thead><tr><th>Law or rule</th><th>Where and who</th><th>Technical standard</th><th>Notes (VERIFY current dates and scope)</th></tr></thead>
+    <tbody>
+      <tr><td>ADA (Americans with Disabilities Act)</td><td>United States. Title II covers state and local government, Title III covers businesses open to the public</td><td>Title II web rule names WCAG 2.1 level AA. Title III has no named standard, and courts and settlements use WCAG as the benchmark</td><td>The Title II compliance dates were extended by one year in April 2026: large entities April 2027, smaller ones April 2028. Private-sector lawsuits are common</td></tr>
+      <tr><td>Section 508 of the Rehabilitation Act</td><td>United States federal agencies and what they buy or build</td><td>WCAG 2.0 levels A and AA, through the 2017 refresh</td><td>Also drives procurement: vendors publish an accessibility conformance report (VPAT)</td></tr>
+      <tr><td>European Accessibility Act (EAA)</td><td>European Union. Consumer products and services such as e-commerce, banking, e-books and transport, including non-EU sellers into the EU</td><td>EN 301 549, which refers to WCAG 2.1 level AA for web content</td><td>Applies since 28 June 2025. Microenterprises that provide services are exempt. National laws add enforcement</td></tr>
+      <tr><td>EN 301 549</td><td>The European standard behind public-sector rules and the EAA</td><td>Includes WCAG 2.1 AA and extra requirements for software and hardware</td><td>The reference for European procurement</td></tr>
+      <tr><td>Others (AODA in Ontario, Equality Act in the UK, Disability Discrimination Act in Australia, and more)</td><td>Many countries</td><td>Usually WCAG 2.x level AA</td><td>Check each market you sell in</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Accessibility laws and the standard each one points to (not legal advice)</figcaption>
+</figure>
+<p>
+  The practical rule for a design interview: <strong>aim for WCAG 2.2 level AA</strong>, which satisfies the 2.1 AA that these laws name, and document it. The laws differ in who they cover and when, so product and legal teams decide scope, and engineering builds to the standard. Do not call the result "ADA compliant" or "EAA compliant" on your own, since conformance is a legal and an audit question (see the accessibility statement in <a class="secref" href="#s6-statement"></a>).
+</p>
+
+<h3 id="s6-wcag">WCAG 2.2, the four principles and the conformance levels</h3>
+<p>
+  The <strong>Web Content Accessibility Guidelines (WCAG)</strong> from the W3C are the international standard. WCAG 2.2 became a W3C Recommendation in October 2023, and is backward compatible with 2.1 and 2.0: a page that meets 2.2 meets the earlier ones, except for one removed criterion (4.1.1 Parsing). It is organised around four principles, summarised by the word <strong>POUR</strong> (<a class="figref" href="#f6-pour"></a>), under which sit about 80 testable <strong>success criteria</strong>.
+</p>
+<figure class="diagram" id="f6-pour">
+  <pre class="mermaid">
+flowchart LR
+  A["Accessible web content"] -->|"principle"| P["Perceivable"]
+  A -->|"principle"| O["Operable"]
+  A -->|"principle"| U["Understandable"]
+  A -->|"principle"| R["Robust"]
+  P -->|"example"| P1["Text alternatives, captions, contrast"]
+  O -->|"example"| O1["Keyboard, enough time, no seizures"]
+  U -->|"example"| U1["Readable, predictable, error help"]
+  R -->|"example"| R1["Valid names and roles for AT"]
+  </pre>
+  <figcaption>The four WCAG principles (POUR) with an example of each</figcaption>
+  <p class="credit">Concept: the four principles of accessibility from the W3C's "Understanding WCAG" and web.dev's Learn Accessibility course. Redrawn from scratch, no image copied.</p>
+</figure>
+<figure class="diagram" id="f6-pour-table">
+  <table class="stack">
+    <thead><tr><th>Principle</th><th>Question</th><th>Frontend examples</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Perceivable</strong></td><td>Can users sense the content in some way?</td><td>Alt text, captions, sufficient contrast, content that reflows at 400% zoom, not using colour alone</td></tr>
+      <tr><td><strong>Operable</strong></td><td>Can users operate every control?</td><td>Keyboard access, no keyboard traps, visible focus, targets large enough, no content that flashes, enough time</td></tr>
+      <tr><td><strong>Understandable</strong></td><td>Can users understand the content and the behaviour?</td><td>Page language set, labels and instructions, helpful error messages, consistent navigation, no surprise context changes</td></tr>
+      <tr><td><strong>Robust</strong></td><td>Does it work with current and future tools?</td><td>Semantic HTML, valid ARIA, correct names, roles and states, status messages announced</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The four principles with the question each one asks</figcaption>
+</figure>
+<p>
+  Each success criterion has a <strong>level</strong>. <strong>Level A</strong> is the minimum: failing it makes content unusable for some people (for example, no text alternative, a keyboard trap). <strong>Level AA</strong> is the usual target and the one that laws name: contrast of 4.5 to 1, resize to 200%, visible focus, consistent help. <strong>Level AAA</strong> is the most demanding (contrast of 7 to 1, sign language) and is not required for whole sites, because some AAA criteria cannot be met for all content. WCAG 2.2 added nine criteria, six of them at A or AA (<a class="figref" href="#f6-wcag22"></a>), several aimed at people with motor and cognitive disabilities.
+</p>
+<figure class="diagram" id="f6-wcag22">
+  <table class="stack">
+    <thead><tr><th>New in WCAG 2.2</th><th>Level</th><th>What it asks</th></tr></thead>
+    <tbody>
+      <tr><td>2.4.11 Focus Not Obscured (Minimum)</td><td>AA</td><td>A focused element is not completely hidden behind a sticky header, banner or cookie bar</td></tr>
+      <tr><td>2.5.7 Dragging Movements</td><td>AA</td><td>Anything done by dragging also has a single-pointer alternative, such as buttons to move an item</td></tr>
+      <tr><td>2.5.8 Target Size (Minimum)</td><td>AA</td><td>Pointer targets are at least 24 by 24 CSS pixels, with exceptions for spacing and inline links</td></tr>
+      <tr><td>3.2.6 Consistent Help</td><td>A</td><td>Help links and contact options appear in the same place across pages</td></tr>
+      <tr><td>3.3.7 Redundant Entry</td><td>A</td><td>Do not ask users to type again what they already entered in the same process</td></tr>
+      <tr><td>3.3.8 Accessible Authentication (Minimum)</td><td>AA</td><td>No cognitive test to log in (such as remembering or transcribing a code) unless an alternative exists. Allow paste and password managers</td></tr>
+      <tr><td>2.4.12, 2.4.13, 3.3.9</td><td>AAA</td><td>Stricter focus visibility and appearance, and an even simpler authentication</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The success criteria WCAG 2.2 added, with the level of each</figcaption>
+</figure>
+<p>
+  Two related standards complete the picture. The <strong>ARIA specification</strong> and the <strong>ARIA Authoring Practices Guide</strong> describe roles and the expected keyboard behaviour of widgets, and the <strong>Authoring Tool and User Agent</strong> guidelines cover editors and browsers. For day-to-day frontend work, WCAG plus the Authoring Practices patterns are the references.
+</p>
+
+<h3 id="s6-frontend">Why accessibility belongs in frontend system design</h3>
+<p>
+  Accessibility is cheapest when it is decided early and most expensive when added at the end, because many failures are <em>structural</em>: markup that has to be rewritten, components that cannot take focus, a design that depends on colour or hover, a router that never moves focus. <a class="figref" href="#f6-lifecycle"></a> shows where accessibility decisions enter the life of a product. The central idea for system design is that accessibility is a <strong>property of the platform</strong> (design tokens, component library, framework conventions, test pipeline), so that each feature team inherits it and does not have to invent it.
+</p>
+<figure class="diagram" id="f6-lifecycle">
+  <table class="stack">
+    <thead><tr><th>Stage</th><th>Accessibility decision</th><th>If skipped</th></tr></thead>
+    <tbody>
+      <tr><td>Design</td><td>Contrast tokens, focus style, target sizes, states for errors, a design that works without colour, hover and drag</td><td>Redesign after build</td></tr>
+      <tr><td>Architecture and framework</td><td>Router focus handling, live region service, a modal and a focus-management strategy</td><td>Every team solves it differently, or not at all</td></tr>
+      <tr><td>Component library</td><td>Accessible buttons, dialogs, menus, comboboxes, tabs, tables, forms, with documented keyboard behaviour</td><td>Each product re-implements widgets, with different bugs</td></tr>
+      <tr><td>Content and data</td><td>Alt text and captions in the CMS, page titles, language, plain wording</td><td>Missing text alternatives at scale</td></tr>
+      <tr><td>Testing and CI</td><td>Linting, automated checks, keyboard and screen reader tests, visual checks at zoom</td><td>Regressions in every release</td></tr>
+      <tr><td>Operations</td><td>Monitoring for client errors in assistive tech, an accessibility statement, a feedback channel</td><td>Problems only found through complaints or lawsuits</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Where accessibility decisions are made in the life of a product, and the cost of skipping each</figcaption>
+</figure>
+<p>
+  There are also cross-chapter ties. A fast page (Chapter 3) helps users on slow devices and assistive technology, and lazy loading and infinite scroll need focus handling (<a class="secref" href="#s6-infinite"></a>). Security choices matter too: a CAPTCHA that cannot be solved by a screen reader user locks them out (<a class="secref" href="#s2-auth"></a>), and WCAG 2.2 asks for authentication that works with paste and password managers. Error tracking (Chapter 5) can include accessibility signals such as keyboard-only error rates. These links come up again in <a class="secref" href="#s6-ties"></a>.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. What is web accessibility, and who benefits from it?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Accessibility means designing and building so that people with different abilities, devices and situations can perceive, operate and understand a product. It serves people with visual, motor, auditory and cognitive disabilities, and also everyone with a temporary or situational limit.</p>
+<ul>
+  <li><strong>Visual:</strong> blind and low-vision users, and colour blindness. They use screen readers, magnifiers and high contrast.</li>
+  <li><strong>Motor:</strong> users who cannot use a mouse or fine movements. They use the keyboard, switches or voice control.</li>
+  <li><strong>Auditory:</strong> deaf and hard-of-hearing users. They need captions and transcripts.</li>
+  <li><strong>Cognitive:</strong> dyslexia, ADHD, memory and attention differences. They need clear language, consistency and calm design.</li>
+  <li><strong>Temporary and situational:</strong> a broken arm, sunlight on the screen, a noisy train, one hand free.</li>
+</ul>
+<p><strong>Why it matters.</strong> About one in six people lives with a significant disability (VERIFY), laws require it in many markets, and the same improvements help everyone: captions, keyboard shortcuts, contrast and clear forms.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is accessibility only about screen readers? (No. Keyboard, voice, zoom, contrast, motion and cognitive load matter just as much.)</li>
+  <li>Give an example of a feature that helps everyone. (Captions, keyboard shortcuts, resizable text, clear error messages.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What is WCAG? Explain POUR and the conformance levels.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> WCAG is the W3C's standard for accessible web content. Its four principles, POUR, are perceivable, operable, understandable and robust. Success criteria are graded A, AA and AAA, and AA is the usual target.</p>
+<ul>
+  <li><strong>Perceivable:</strong> users can sense the content: text alternatives, captions, contrast, no information in colour alone.</li>
+  <li><strong>Operable:</strong> every control works with the keyboard and other inputs, focus is visible, targets are large enough, there is no keyboard trap.</li>
+  <li><strong>Understandable:</strong> the language is set, labels and errors are clear, behaviour is predictable.</li>
+  <li><strong>Robust:</strong> the markup works with assistive technology: correct roles, names and states.</li>
+  <li><strong>Levels:</strong> A is the minimum, AA is what laws and most contracts require (contrast of 4.5 to 1, resize to 200%, visible focus), AAA is the strictest and is not required for whole sites.</li>
+</ul>
+<p><strong>Versions.</strong> WCAG 2.2 (2023) is backward compatible with 2.1 and adds criteria such as target size, focus not obscured, dragging alternatives and accessible authentication. I design to 2.2 AA.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is a success criterion? (A testable statement with a level, such as "text contrast at least 4.5 to 1".)</li>
+  <li>Why not AAA everywhere? (Some AAA criteria cannot be met for all content, so WCAG says it is not a general policy.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. Why is accessibility a system design concern, and what laws apply?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Because most failures are structural and expensive to fix late, and because accessibility is best delivered by the platform (design tokens, component library, router, tests) and not by each feature team.</p>
+<ul>
+  <li><strong>Design stage:</strong> contrast tokens, focus style, target sizes, error states, no reliance on colour, hover or dragging.</li>
+  <li><strong>Architecture:</strong> a router that manages focus and titles, a live-region service, a dialog strategy.</li>
+  <li><strong>Component library:</strong> accessible widgets with documented keyboard behaviour, reused everywhere.</li>
+  <li><strong>Pipeline:</strong> lint rules, automated checks in CI, manual keyboard and screen reader tests, and a definition of done that includes accessibility.</li>
+</ul>
+<p><strong>Laws (not legal advice).</strong> In the United States, the ADA (with WCAG 2.1 AA named for state and local government, and used as the benchmark in private lawsuits) and Section 508 for federal use. In the EU, the European Accessibility Act, in force since June 2025, through EN 301 549, which refers to WCAG 2.1 AA. Many other countries use WCAG 2.x AA. I build to WCAG 2.2 AA and let product and legal decide scope.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Can an overlay widget make a site compliant? (No. Overlays do not fix underlying markup and often make it worse. Fix the source.)</li>
+  <li>What is a VPAT? (A report in which a vendor states how a product meets accessibility criteria, used in procurement.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 6.2 -->
+<h2 id="s6-semantics">Semantic HTML and ARIA</h2>
+<p class="overview">Good accessibility starts with the right HTML. This topic explains landmarks and headings, why native elements beat div-based widgets, how the browser turns the DOM into the accessibility tree that assistive technology reads, and how ARIA roles, states and properties fill the gaps, with its rules and the mistakes that cause more harm than good.</p>
+
+<h3 id="s6-landmarks">Landmarks and heading hierarchy</h3>
+<p>
+  Sighted users scan a page by its layout. Screen reader users scan it by its <strong>structure</strong>: they open a list of landmarks or headings and jump to the part they want. <strong>Landmarks</strong> are the big regions of the page, and HTML elements create them: <code>&lt;header&gt;</code> (banner), <code>&lt;nav&gt;</code>, <code>&lt;main&gt;</code>, <code>&lt;aside&gt;</code> (complementary), <code>&lt;footer&gt;</code> (contentinfo), <code>&lt;section&gt;</code> and <code>&lt;form&gt;</code> with a name. <strong>Headings</strong> (<code>h1</code> to <code>h6</code>) outline the content. <a class="figref" href="#f6-landmarks"></a> maps elements to roles.
+</p>
+<figure class="diagram" id="f6-landmarks">
+  <table class="stack">
+    <thead><tr><th>Element</th><th>Landmark role</th><th>Rule</th></tr></thead>
+    <tbody>
+      <tr><td><code>&lt;header&gt;</code> at the top level</td><td>banner</td><td>One per page. Inside <code>article</code> or <code>section</code> it is not a landmark</td></tr>
+      <tr><td><code>&lt;nav&gt;</code></td><td>navigation</td><td>Name each one if there are several: <code>aria-label="Main"</code>, <code>aria-label="Footer"</code></td></tr>
+      <tr><td><code>&lt;main&gt;</code></td><td>main</td><td>Exactly one. The skip link points to it</td></tr>
+      <tr><td><code>&lt;aside&gt;</code></td><td>complementary</td><td>Related but separate content</td></tr>
+      <tr><td><code>&lt;footer&gt;</code> at the top level</td><td>contentinfo</td><td>One per page</td></tr>
+      <tr><td><code>&lt;section aria-labelledby&gt;</code></td><td>region</td><td>Only a landmark when it has a name</td></tr>
+      <tr><td><code>&lt;form aria-label&gt;</code>, <code>role="search"</code></td><td>form, search</td><td>Name them. Search forms get <code>role="search"</code></td></tr>
+    </tbody>
+  </table>
+  <figcaption>HTML elements that create landmarks, and the rule for each</figcaption>
+</figure>
+<p>
+  Heading rules: <strong>one <code>h1</code></strong> that names the page, <strong>no skipped levels</strong> going down (<code>h2</code> then <code>h4</code> breaks the outline), and headings chosen for <em>structure</em>, not for size, because CSS controls the look. <a class="figref" href="#f6-headings"></a> shows a good outline. Do not use a heading for text that is merely big, and do not use bold text for something that is really a heading.
+</p>
+<figure class="diagram" id="f6-headings">
+  <pre class="mermaid">
+flowchart TB
+  H1["h1: Trail Shoe"] -->|"section"| H2A["h2: Description"]
+  H1 -->|"section"| H2B["h2: Reviews"]
+  H1 -->|"section"| H2C["h2: Delivery"]
+  H2B -->|"subsection"| H3A["h3: Most helpful"]
+  H2B -->|"subsection"| H3B["h3: Latest"]
+  </pre>
+  <figcaption>A heading outline: one h1, sections as h2, subsections as h3, no skipped levels</figcaption>
+</figure>
+<p>
+  Check your own page by listing its headings (the browser's accessibility panel or a screen reader's heading list): the list should read like a table of contents. Also set the document <strong>language</strong> (<code>&lt;html lang="en"&gt;</code>), so a screen reader picks the right voice and pronunciation, and a unique <strong>page title</strong> (<code>&lt;title&gt;</code>), which is the first thing read when a page loads.
+</p>
+
+<h3 id="s6-native">Native elements over div-based widgets</h3>
+<p>
+  The most valuable accessibility rule in practice is to <strong>use the native element</strong>. A real <code>&lt;button&gt;</code> is focusable, responds to Enter and Space, is announced as a "button", works with voice control ("click Buy now") and switch devices, shows in the list of controls, and participates in forms. A <code>&lt;div onclick&gt;</code> has none of these. <a class="figref" href="#f6-native"></a> lists what you get free from common native elements.
+</p>
+<figure class="diagram" id="f6-native">
+  <table class="stack">
+    <thead><tr><th>Native element</th><th>You get without any code</th><th>Div-based version needs</th></tr></thead>
+    <tbody>
+      <tr><td><code>&lt;button&gt;</code></td><td>Role, focus, Enter and Space, disabled state, form submit</td><td><code>role</code>, <code>tabindex="0"</code>, key handlers, disabled handling</td></tr>
+      <tr><td><code>&lt;a href&gt;</code></td><td>Role link, focus, Enter, open in new tab, right-click menu, copy address</td><td>All of the above, and it still cannot match browser behaviour</td></tr>
+      <tr><td><code>&lt;input&gt;</code> with <code>&lt;label&gt;</code></td><td>Name, role by type, keyboard input, autofill, validation, mobile keyboard</td><td>A complete custom control</td></tr>
+      <tr><td><code>&lt;select&gt;</code></td><td>Keyboard and touch behaviour, type-ahead, mobile pickers</td><td>A listbox pattern with many key rules</td></tr>
+      <tr><td><code>&lt;details&gt;</code> and <code>&lt;summary&gt;</code></td><td>Expand and collapse, state announced, keyboard</td><td><code>aria-expanded</code>, key handling, content toggling</td></tr>
+      <tr><td><code>&lt;dialog&gt;</code></td><td>Modal behaviour, focus trap, Esc, inert background (see <a class="secref" href="#s6-modal"></a>)</td><td>A focus trap, Esc, inert siblings, return focus</td></tr>
+      <tr><td><code>&lt;table&gt;</code>, <code>&lt;th&gt;</code></td><td>Row and column headers, navigation by cell</td><td><code>role="table"</code>, <code>row</code>, <code>cell</code>, header associations</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What native elements provide for free, against what a div-based version has to rebuild</figcaption>
+</figure>
+<p>
+  The script drives a div that looks like a button and a real button using only the keyboard. The mouse click worked on both. For the div, <strong>Tab did not reach it, Enter did nothing and Space did nothing</strong>, and it was exposed as plain text with no role. The real button was reached by Tab, activated by Enter and by Space, and announced as a button. Fixing the div means adding <code>role="button"</code>, <code>tabindex="0"</code>, a key handler for both keys, focus styles and a disabled state, which is a worse version of what the browser already gave you. The old saying applies: <em>the best ARIA is no ARIA</em>.
+</p>
+<pre><code class="language-javascript" data-src="06-accessibility/semantic-vs-div.js"></code></pre>
+<p>
+  Use <code>&lt;button&gt;</code> for actions (it does something on this page) and <code>&lt;a href&gt;</code> for navigation (it goes somewhere). A link styled like a button, or a button that navigates, confuses both users and assistive technology. Also resist removing native behaviour with CSS resets: <code>outline: none</code> on focusable elements, <code>pointer-events: none</code> on controls and <code>display: contents</code> on elements with roles can all silently break accessibility.
+</p>
+
+<h3 id="s6-axtree">From the DOM to the accessibility tree</h3>
+<p>
+  Browsers build an <strong>accessibility tree</strong> alongside the DOM and the render tree. It is a simplified tree of the objects that matter to assistive technology, each with a <strong>role</strong> (what it is), a <strong>name</strong> (what it is called), a <strong>description</strong>, a <strong>state</strong> (checked, expanded, disabled) and its relations. The browser publishes it through the platform accessibility API (UI Automation on Windows, NSAccessibility on macOS, AT-SPI on Linux, and the Android and iOS equivalents), and the screen reader reads from there (<a class="figref" href="#f6-axtree"></a>). Elements that carry no meaning, such as a plain styled <code>div</code>, are left out or shown as generic, and elements hidden from users are removed.
+</p>
+<figure class="diagram" id="f6-axtree">
+  <pre class="mermaid">
+flowchart LR
+  H["HTML, CSS, ARIA"] -->|"parse"| D["DOM and styles"]
+  D -->|"compute roles, names, states"| A["Accessibility tree"]
+  A -->|"platform accessibility API"| T["Screen reader, voice control, switch"]
+  T -->|"user input"| D
+  </pre>
+  <figcaption>From markup to assistive technology: the DOM becomes the accessibility tree, which tools read</figcaption>
+  <p class="credit">Concept: the accessibility tree explained in web.dev's Learn Accessibility course and in the Chrome DevTools accessibility documentation. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The script shows the effect by building one screen twice and printing the tree that Chrome exposes. The div version produced a tree with <strong>no landmarks, no heading, no button, no links</strong>: a screen reader user would hear one run of text, with an image and a text box in the middle, and the only Tab stop was the input. The semantic version produced a banner, a navigation with a list of two links, a main region with a level-1 heading, a named image, a button and a search box, a footer, and six Tab stops. The two screens look the same. They are not the same screen to everyone.
+</p>
+<pre><code class="language-javascript" data-src="06-accessibility/a11y-tree.js"></code></pre>
+<p>
+  You can see the tree yourself in Chrome DevTools (Elements panel, Accessibility tab, or "Enable full-page accessibility tree"), in Firefox's Accessibility panel and in Safari's Accessibility Inspector. Make it a habit: open the tree for any custom component and check the role, name and state against what you intend.
+</p>
+
+<h3 id="s6-aria">ARIA roles, states and properties</h3>
+<p>
+  <strong>ARIA</strong> (Accessible Rich Internet Applications) is a set of attributes that change what the accessibility tree says, without changing how the page looks or behaves. It has three kinds (<a class="figref" href="#f6-aria-kinds"></a>). <strong>Roles</strong> say what an element is (<code>role="tablist"</code>). <strong>Properties</strong> say something stable about it (<code>aria-label</code>, <code>aria-controls</code>). <strong>States</strong> say something that changes (<code>aria-expanded</code>, <code>aria-checked</code>, <code>aria-disabled</code>). ARIA adds <em>meaning only</em>: it never adds keyboard behaviour or focus, so <code>role="button"</code> on a div still needs everything else.
+</p>
+<figure class="diagram" id="f6-aria-kinds">
+  <table class="stack">
+    <thead><tr><th>Kind</th><th>Examples</th><th>Changes over time?</th></tr></thead>
+    <tbody>
+      <tr><td>Roles</td><td><code>button</code>, <code>dialog</code>, <code>tab</code>, <code>listbox</code>, <code>alert</code>, <code>navigation</code></td><td>No: set once</td></tr>
+      <tr><td>Properties (naming and relations)</td><td><code>aria-label</code>, <code>aria-labelledby</code>, <code>aria-describedby</code>, <code>aria-controls</code>, <code>aria-haspopup</code></td><td>Rarely</td></tr>
+      <tr><td>States</td><td><code>aria-expanded</code>, <code>aria-checked</code>, <code>aria-selected</code>, <code>aria-pressed</code>, <code>aria-invalid</code>, <code>aria-current</code>, <code>aria-busy</code></td><td>Yes: update with the interface</td></tr>
+      <tr><td>Live region attributes</td><td><code>aria-live</code>, <code>aria-atomic</code>, <code>aria-relevant</code></td><td>Set once, content changes</td></tr>
+      <tr><td>Hiding</td><td><code>aria-hidden</code></td><td>With the interface</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The kinds of ARIA attributes, with examples</figcaption>
+</figure>
+<p>
+  The most used attributes give an element a <strong>name</strong> and a <strong>description</strong>. The browser computes the accessible name in a fixed order of preference (<a class="figref" href="#f6-name-order"></a>): <code>aria-labelledby</code> first, then <code>aria-label</code>, then the native source (a <code>&lt;label&gt;</code>, the <code>alt</code> of an image, the text inside a button), then the <code>title</code> attribute and, as a last resort for inputs, the placeholder. Prefer visible text as the name, because voice control users say what they see: if the button shows "Buy now" and its name is "Add this item to your shopping basket", saying "click Buy now" fails (WCAG 2.5.3, Label in Name).
+</p>
+<figure class="diagram" id="f6-name-order">
+  <table class="stack">
+    <thead><tr><th>Attribute</th><th>What it does</th><th>Use when</th></tr></thead>
+    <tbody>
+      <tr><td><code>aria-labelledby="id"</code></td><td>Name comes from the text of other elements. Wins over everything else</td><td>A visible heading or text already names the thing: a dialog, a region, a group</td></tr>
+      <tr><td><code>aria-label="text"</code></td><td>A name that is not visible</td><td>An icon-only button, or a second <code>nav</code>. Not for text that should be visible, and it is not translated by some tools</td></tr>
+      <tr><td><code>aria-describedby="id"</code></td><td>Adds a description read after the name</td><td>A hint or an error message tied to a field</td></tr>
+      <tr><td>Native name (label, alt, button text)</td><td>The right source when it exists</td><td>Almost always. Try this first</td></tr>
+      <tr><td><code>title</code></td><td>A tooltip, and a weak fallback name</td><td>Rarely. It is not shown to keyboard or touch users</td></tr>
+    </tbody>
+  </table>
+  <figcaption>How an accessible name and description are chosen, in order of preference</figcaption>
+</figure>
+<p>
+  <strong>State attributes</strong> must be kept in step with the interface, or they lie. A disclosure button needs <code>aria-expanded="false"</code> that your code changes to <code>"true"</code> when the panel opens. A toggle needs <code>aria-pressed</code>. The current page in a menu needs <code>aria-current="page"</code>. And a wrong state is worse than none: a menu button that always says "collapsed" tells a screen reader user nothing works.
+</p>
+
+<h3 id="s6-aria-rules">The first rule of ARIA, and common mistakes</h3>
+<p>
+  The W3C's guidance on using ARIA gives five rules, and the first is the one to remember: <strong>if a native HTML element or attribute already has the semantics and behaviour you need, use it, and do not repurpose an element and add ARIA</strong>. The others: do not change native semantics unless you really must (no <code>&lt;h2 role="tab"&gt;</code>), every interactive ARIA control must work with the keyboard, do not use <code>role="presentation"</code> or <code>aria-hidden="true"</code> on a focusable element, and every interactive element needs an accessible name. A famous survey of the web's top sites found that pages with ARIA had <em>more</em> detected errors than pages without it (WebAIM Million, VERIFY the current figures), because ARIA is easy to misuse. <a class="figref" href="#f6-aria-mistakes"></a> lists the usual mistakes.
+</p>
+<figure class="diagram" id="f6-aria-mistakes">
+  <table class="stack">
+    <thead><tr><th>Mistake</th><th>Why it hurts</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td><code>&lt;div role="button"&gt;</code> with no <code>tabindex</code> or key handler</td><td>Announced as a button, but the keyboard cannot reach or press it</td><td>Use <code>&lt;button&gt;</code></td></tr>
+      <tr><td><code>aria-label</code> on a <code>div</code> or <code>span</code> with no role</td><td>Names are ignored on elements with no role</td><td>Use a role, or visible text</td></tr>
+      <tr><td><code>role="button"</code> on a link, or redundant roles (<code>&lt;button role="button"&gt;</code>)</td><td>Changes or repeats native meaning</td><td>Use the right element, drop the redundant role</td></tr>
+      <tr><td><code>aria-hidden="true"</code> on an element that contains focusable content</td><td>Focus lands on something the screen reader never announces</td><td>Use <code>inert</code>, or remove from the page</td></tr>
+      <tr><td>State attributes never updated (<code>aria-expanded</code> always false)</td><td>Interface and announcement disagree</td><td>Update state in the same code that updates the UI</td></tr>
+      <tr><td><code>aria-label</code> that differs from visible text</td><td>Voice control cannot activate the control by what it sees</td><td>Start the name with the visible text</td></tr>
+      <tr><td>Invalid IDs in <code>aria-labelledby</code>, <code>aria-controls</code>, <code>aria-describedby</code></td><td>The reference points to nothing, so there is no name</td><td>Check ids exist and are unique</td></tr>
+      <tr><td><code>role="menu"</code> for a site navigation</td><td>Menu role means an application menu with arrow-key behaviour</td><td>Use <code>nav</code> with a list of links</td></tr>
+      <tr><td><code>aria-live</code> on a region added at the same time as its content</td><td>Often not announced</td><td>Create the region at page load, change its text later</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Common ARIA mistakes, why each hurts and how to fix it</figcaption>
+</figure>
+<p>
+  When native HTML really cannot do the job, such as a tab list, a combobox with a custom popup or a tree, follow the <strong>ARIA Authoring Practices Guide</strong> pattern for that widget: the roles, the states and the exact keyboard behaviour. A pattern is a three-part contract, and implementing only the roles without the keys is the most common way to ship a widget that is worse than none. The ARIA quick reference at the end of the chapter lists the main roles and attributes.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Why use a button element instead of a div with a click handler?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A <code>button</code> brings role, focus, keyboard activation, disabled handling and voice-control support with no extra code. A div with a click handler has none of them, and rebuilding them is more work and less reliable.</p>
+<ul>
+  <li><strong>Role:</strong> a screen reader announces "button". A div is announced as plain text.</li>
+  <li><strong>Focus:</strong> a button is in the Tab order. A div is not, unless you add <code>tabindex="0"</code>.</li>
+  <li><strong>Keys:</strong> Enter and Space both activate a button. For a div you must handle both, and Space must not scroll the page.</li>
+  <li><strong>Voice and switch:</strong> they rely on real controls with names.</li>
+  <li><strong>Forms and states:</strong> built-in submit behaviour and a <code>disabled</code> attribute.</li>
+</ul>
+<p><strong>Evidence.</strong> In my test, with only the keyboard, the div could not be reached with Tab, and Enter and Space did nothing. The mouse worked on both. The real button worked with all three and was announced as a button.</p>
+<p><strong>Rule.</strong> Buttons for actions, links for navigation. If a design needs custom looks, style the native element.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if I add role="button" and tabindex="0"? (You also need key handlers, a disabled state and focus styles. Just use the button.)</li>
+  <li>When is a link right? (When it goes somewhere, with an <code>href</code>. Do not use a link with <code>href="#"</code> as a button.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What is the accessibility tree, and how do you inspect it?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> It is the browser's simplified tree of the page for assistive technology: each node has a role, an accessible name, a description and states. The browser sends it through the platform accessibility API, and screen readers read it.</p>
+<ul>
+  <li><strong>Built from:</strong> the DOM, CSS (which can hide things) and ARIA attributes.</li>
+  <li><strong>Contains:</strong> only meaningful nodes. Plain styled divs are generic or omitted, and hidden content is removed.</li>
+  <li><strong>Used by:</strong> screen readers, voice control, switch devices, and testing tools.</li>
+  <li><strong>Inspect:</strong> Chrome DevTools (Elements, Accessibility tab), the Firefox Accessibility panel, Safari's Accessibility Inspector, or Playwright's <code>ariaSnapshot</code>.</li>
+</ul>
+<p><strong>Example.</strong> In my demo the div-based screen produced an accessibility tree with no landmark, heading, button or link, and one Tab stop. The semantic version of the same screen had banner, navigation, main, a heading, four links, a button, and six Tab stops.</p>
+<p><strong>How I use it.</strong> For any custom component I check that the role, name and state in the tree match my intent before I test with a screen reader.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Does CSS affect it? (Yes. <code>display: none</code> and <code>visibility: hidden</code> remove content from the tree.)</li>
+  <li>What is the accessible name computation? (A fixed order: labelledby, label, native source, title, then placeholder.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. What is the first rule of ARIA, and what are common ARIA mistakes?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> If a native HTML element already provides the semantics and behaviour you need, use it, and do not add ARIA. ARIA only changes what is announced. It adds no behaviour.</p>
+<ul>
+  <li><strong>Other rules:</strong> do not change native semantics without need, make every interactive ARIA control keyboard operable, do not hide focusable elements with <code>aria-hidden</code>, and give every interactive element an accessible name.</li>
+  <li><strong>Mistake: role without behaviour.</strong> <code>role="button"</code> on a div with no tabindex or keys.</li>
+  <li><strong>Mistake: wrong or stale state.</strong> <code>aria-expanded</code> that never changes.</li>
+  <li><strong>Mistake: aria-hidden on focusable content</strong>, so focus lands on silence.</li>
+  <li><strong>Mistake: broken references</strong> in <code>aria-labelledby</code> or <code>aria-describedby</code>.</li>
+  <li><strong>Mistake: a name that differs from the visible text</strong>, which breaks voice control.</li>
+  <li><strong>Mistake: wrong role</strong>, such as <code>role="menu"</code> for site navigation.</li>
+</ul>
+<p><strong>When ARIA is needed.</strong> For widgets HTML lacks, such as tabs, tree views and comboboxes, follow the Authoring Practices pattern: roles, states and the full keyboard behaviour. Test with a screen reader.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is no ARIA better than bad ARIA? (Yes. Surveys find more errors on pages with ARIA, mostly from misuse.)</li>
+  <li>aria-label or aria-labelledby? (<code>aria-labelledby</code> when visible text exists, <code>aria-label</code> for hidden names such as an icon button.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. How do you structure a page with landmarks and headings, and why does it matter?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Use <code>header</code>, <code>nav</code>, <code>main</code>, <code>aside</code> and <code>footer</code> for the main regions, one <code>h1</code>, and headings in order without skipped levels. Screen reader users navigate by these structures instead of reading everything.</p>
+<ul>
+  <li><strong>Landmarks:</strong> one <code>main</code>, one banner, one contentinfo. Name repeated landmarks, for example two navigation regions, with <code>aria-label</code>.</li>
+  <li><strong>Headings:</strong> one <code>h1</code> that names the page, then <code>h2</code> sections and <code>h3</code> subsections. Choose by structure, and style with CSS.</li>
+  <li><strong>Skip link:</strong> the first focusable element, pointing to <code>main</code>.</li>
+  <li><strong>Page basics:</strong> a unique <code>title</code> and the <code>lang</code> attribute.</li>
+</ul>
+<p><strong>Why.</strong> Screen reader users often start by listing headings or landmarks, much as sighted users scan a page. A page without them is a wall of text. Headings also help people with cognitive disabilities and everyone using find-in-page and reader modes.</p>
+<p><strong>Test.</strong> List the headings and the landmarks with a browser extension or a screen reader. They should read like an outline.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Can a page have two h1 elements? (HTML allows it, but one per page is the clearest outline for assistive technology.)</li>
+  <li>Why set lang? (The screen reader picks the voice and pronunciation. A wrong language makes speech unintelligible.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 6.3 -->
+<h2 id="s6-keyboard">Keyboard accessibility</h2>
+<p class="overview">Many people never touch a mouse: screen reader users, people with motor disabilities, power users and anyone whose pointing device broke. Everything must work with the keyboard alone. This topic covers tab order and <code>tabindex</code>, which elements take focus, standard keys, skip links and keyboard traps, roving tabindex for custom widgets, and visible focus styles.</p>
+
+<h3 id="s6-tabindex">Tab order and tabindex</h3>
+<p>
+  Pressing Tab moves focus to the next <strong>focusable</strong> element, and Shift+Tab to the previous one. By default the order follows the <strong>DOM order</strong>, and the focusable elements are links with an <code>href</code>, buttons, form controls, <code>summary</code> and elements with <code>tabindex</code> or <code>contenteditable</code>. The <code>tabindex</code> attribute changes this in three ways (<a class="figref" href="#f6-tabindex"></a>). Only the first two are good practice.
+</p>
+<figure class="diagram" id="f6-tabindex">
+  <table class="stack">
+    <thead><tr><th><code>tabindex</code></th><th>Effect</th><th>Use it for</th></tr></thead>
+    <tbody>
+      <tr><td><code>0</code></td><td>The element joins the natural Tab order, at its DOM position</td><td>A custom widget that must be focusable, when no native element fits. A scrollable region that needs keyboard scrolling</td></tr>
+      <tr><td><code>-1</code></td><td>Focusable by script (<code>el.focus()</code>) and by click, but not a Tab stop</td><td>Moving focus to a heading or dialog programmatically. Items in a roving tabindex group</td></tr>
+      <tr><td>Positive (<code>1</code>, <code>2</code>, ...)</td><td>Jumps ahead of everything with <code>0</code>, in numeric order</td><td><strong>Never.</strong> It creates an order that no one can maintain, and it breaks as soon as the page changes</td></tr>
+      <tr><td>Absent, on a non-interactive element</td><td>Not focusable</td><td>Static text, which should stay out of the Tab order</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The three tabindex values and when to use each</figcaption>
+</figure>
+<p>
+  Because the order follows the DOM, <strong>write the HTML in the order you want the user to move through it</strong>, and use CSS for the look. A common bug is reordering visually with CSS (<code>order</code> in flexbox or grid, <code>position</code>, <code>flex-direction: row-reverse</code>) so that focus jumps around the screen, which fails WCAG 2.4.3 (Focus Order) and 1.3.2 (Meaningful Sequence). <a class="figref" href="#f6-taborder"></a> shows a healthy order for a typical page.
+</p>
+<figure class="diagram" id="f6-taborder">
+  <pre class="mermaid">
+flowchart TB
+  S["Skip link"] -->|"Tab"| L["Logo link"]
+  L -->|"Tab"| N["Navigation links"]
+  N -->|"Tab"| M["Main content: form fields, buttons"]
+  M -->|"Tab"| F["Footer links"]
+  F -->|"Tab, then the browser UI"| S
+  </pre>
+  <figcaption>A healthy tab order follows the reading order and starts with a skip link</figcaption>
+</figure>
+
+<h3 id="s6-operable">Operability: every interaction, with standard keys</h3>
+<p>
+  Everything a mouse can do must be possible with the keyboard (WCAG 2.1.1). That includes things that are easy to forget: opening and closing menus, drag and drop (offer move buttons or arrow keys, as WCAG 2.2 requires an alternative to dragging), hover tooltips (they must also show on focus and be dismissable), swipe gestures and custom sliders. Users expect <strong>standard keys</strong> to behave in the standard way (<a class="figref" href="#f6-keys"></a>). Inventing your own shortcuts, or changing what a standard key does, breaks that expectation.
+</p>
+<figure class="diagram" id="f6-keys">
+  <table class="stack">
+    <thead><tr><th>Key</th><th>Standard meaning</th></tr></thead>
+    <tbody>
+      <tr><td>Tab and Shift+Tab</td><td>Move to the next or previous focusable element. Leave a widget</td></tr>
+      <tr><td>Enter</td><td>Activate a link or a button, submit a form, choose the highlighted option</td></tr>
+      <tr><td>Space</td><td>Activate a button, toggle a checkbox, press a toggle button. Page scroll when nothing else uses it</td></tr>
+      <tr><td>Escape</td><td>Close or cancel the current popup, dialog, menu or tooltip. Return to the control that opened it</td></tr>
+      <tr><td>Arrow keys</td><td>Move inside a composite widget: tabs, menu, listbox, radio group, grid, tree, slider</td></tr>
+      <tr><td>Home and End</td><td>First and last item in a list, menu or tab list. Start and end of a slider</td></tr>
+      <tr><td>Page Up and Page Down</td><td>Move by a larger step: a calendar by month, a list by a page</td></tr>
+      <tr><td>Type a letter</td><td>Jump to an item starting with it, in a menu or a listbox (type-ahead)</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Standard keyboard keys and the meaning users expect</figcaption>
+</figure>
+<p>
+  The rules of thumb: <strong>Tab moves between widgets, arrows move inside a widget</strong>, so a tab list, a menu or a radio group is one Tab stop and many arrow-key positions. <strong>Escape always backs out.</strong> And custom shortcuts that use a single letter key must be able to be turned off or remapped (WCAG 2.1.4), since they collide with voice dictation. The keyboard interaction patterns table at the end of the chapter lists the keys for each common widget.
+</p>
+
+<h3 id="s6-skip-trap">Skip links and keyboard traps</h3>
+<p>
+  A <strong>skip link</strong> is the first link on the page, usually hidden until it receives focus, that jumps to the main content (<code>&lt;a href="#main"&gt;Skip to main content&lt;/a&gt;</code>). Without it, a keyboard user must tab through the whole header and navigation on every page. The target needs <code>tabindex="-1"</code> so that focus moves with the scroll in all browsers. The script shows it: with eight menu links in the navigation, the first Tab landed on the skip link, and after Enter the next Tab landed on the first control of the main content, skipping all eight.
+</p>
+<p>
+  A <strong>keyboard trap</strong> is the opposite problem: focus enters a widget and cannot leave (WCAG 2.1.2). It is usually caused by a handler that calls <code>preventDefault()</code> on Tab, an embedded plugin or iframe, or a custom editor. The test is simple: Tab into every widget and Tab out again. In the script, a div whose key handler swallowed Tab kept focus on the same element for five presses, which is exactly the failure to look for. A <em>modal dialog</em> that keeps focus inside <strong>on purpose</strong> is not a trap, as long as Escape and a close button get the user out (see <a class="secref" href="#s6-modal"></a>).
+</p>
+<figure class="diagram" id="f6-skip-trap">
+  <table class="stack">
+    <thead><tr><th>Situation</th><th>Looks like</th><th>Correct behaviour</th></tr></thead>
+    <tbody>
+      <tr><td>Long navigation before the content</td><td>Dozens of Tab presses on every page</td><td>A skip link first, and landmarks for screen reader users</td></tr>
+      <tr><td>Focus enters an embedded editor, video or map</td><td>Tab keeps cycling inside, or does nothing</td><td>Document an exit key (Escape), or make Tab leave. Test every embed</td></tr>
+      <tr><td>A modal dialog is open</td><td>Tab cycles inside the dialog</td><td>Intended, with Escape and a close button as exits. The page behind is inert</td></tr>
+      <tr><td>A custom component handles Tab</td><td><code>preventDefault()</code> on Tab</td><td>Let Tab move on. Use arrow keys inside the widget</td></tr>
+      <tr><td>A cookie banner or chat widget at the end of the DOM</td><td>Focus can only reach it after the whole page</td><td>Place it logically, or give it a shortcut or a skip link</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Skip links and keyboard traps: what goes wrong and the correct behaviour</figcaption>
+</figure>
+<pre><code class="language-javascript" data-src="06-accessibility/keyboard-widgets.js"></code></pre>
+
+<h3 id="s6-roving">Roving tabindex and keyboard-accessible custom widgets</h3>
+<p>
+  A tab list of ten tabs should not cost ten Tab presses to get past. The pattern is the <strong>roving tabindex</strong>: only the current item has <code>tabindex="0"</code> and the others have <code>tabindex="-1"</code>, and arrow keys move the zero between them while moving focus. Tab then enters the group once and leaves it once. A second pattern, <code>aria-activedescendant</code>, keeps DOM focus on the container (or an input) and tells assistive technology which child is "active" (the combobox in <a class="secref" href="#s6-worked"></a> uses it). <a class="figref" href="#f6-roving"></a> compares them.
+</p>
+<figure class="diagram" id="f6-roving">
+  <table class="stack">
+    <thead><tr><th></th><th>Roving tabindex</th><th><code>aria-activedescendant</code></th></tr></thead>
+    <tbody>
+      <tr><td>Where DOM focus is</td><td>On the current item, which moves</td><td>On the container or input, which stays</td></tr>
+      <tr><td>Scrolls the item into view</td><td>Automatically with focus</td><td>You must scroll it yourself</td></tr>
+      <tr><td>Works well for</td><td>Tabs, toolbars, menus, radio groups, grids</td><td>Comboboxes (focus stays in the text box), long listboxes</td></tr>
+      <tr><td>Screen reader support</td><td>Very reliable</td><td>Good, with edge cases in some combinations (VERIFY)</td></tr>
+      <tr><td>Code</td><td>Set <code>tabindex</code> on every move</td><td>Set one attribute, with ids on items</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Roving tabindex compared with aria-activedescendant</figcaption>
+</figure>
+<p>
+  The component below follows the APG tabs pattern: a <code>tablist</code> of <code>tab</code> buttons, <code>aria-selected</code> and <code>aria-controls</code> on each, a <code>tabpanel</code> labelled by its tab, a roving tabindex, and Left, Right, Home and End keys. The test in <code>keyboard-widgets.js</code> measured it: with four plain buttons, getting past the tabs took 5 Tab presses. With the roving tabindex the Tab order was the selected tab, then the panel, then the next control, and the arrow keys moved selection (right, right, End, right wraps to the first, Home, left wraps to the last).
+</p>
+<pre><code class="language-javascript" data-src="06-accessibility/tabs-widget.js"></code></pre>
+<p>
+  A checklist for any custom widget: pick the Authoring Practices pattern, use the specified roles, make one Tab stop (or the documented number), implement the documented keys, keep state attributes in step, return focus when it closes, and test with a keyboard and a screen reader before anything else. If that list looks long, prefer the native element or a tested library: Radix, React Aria, Angular CDK, Headless UI and similar libraries exist because getting this right is hard.
+</p>
+
+<h3 id="s6-focus-style">Visible focus styles</h3>
+<p>
+  Keyboard users need to see where focus is (WCAG 2.4.7, and in 2.2 the focus must not be hidden behind a sticky header, 2.4.11). The most common failure is a reset such as <code>*:focus { outline: none }</code> that removes the browser's focus ring and puts nothing in its place. The modern answer is <strong><code>:focus-visible</code></strong>, which matches focus <em>only when the browser thinks the user needs to see it</em> (keyboard, not a mouse click on a button), so you can have a strong ring without showing it on every click.
+</p>
+<pre><code class="language-html">&lt;style&gt;
+  /* Never remove the outline without a replacement. */
+  :focus-visible {
+    outline: 3px solid #0b57d0;       /* 3:1 contrast against the background and against the element's own colour */
+    outline-offset: 2px;              /* a gap, so it stays visible on dark buttons */
+  }
+  /* Optional: hide the ring for mouse clicks only, where the browser supports :focus-visible */
+  button:focus:not(:focus-visible) { outline: none; }
+  /* A scroll margin keeps a focused element from sitting under a sticky header (WCAG 2.2: Focus Not Obscured). */
+  :target, :focus { scroll-margin-top: 80px; }
+  /* Windows high contrast mode: the outline colour is replaced, so give it a real outline, not just a box-shadow. */
+  @media (forced-colors: active) { :focus-visible { outline: 3px solid CanvasText; } }
+&lt;/style&gt;</code></pre>
+<figure class="diagram" id="f6-focus-style">
+  <table class="stack">
+    <thead><tr><th>Rule</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Contrast of at least 3 to 1 for the indicator against adjacent colours</td><td>Low-vision users must be able to find it (WCAG 1.4.11, and 2.4.13 at AAA asks for a larger area)</td></tr>
+      <tr><td>Use <code>outline</code>, not only <code>box-shadow</code> or a border colour change</td><td>An outline survives forced-colors modes and does not shift the layout</td></tr>
+      <tr><td>Do not hide it under sticky headers or banners</td><td>WCAG 2.2 Focus Not Obscured. Use <code>scroll-margin</code> or <code>scroll-padding</code></td></tr>
+      <tr><td>Style the same on all interactive elements</td><td>Predictability. Custom controls too, such as the tab, the list option, the card link</td></tr>
+      <tr><td>Test by tabbing through every page and component</td><td>A reset or a component library can remove it without anyone noticing</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Rules for visible focus styles and the reason for each</figcaption>
+</figure>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Explain tabindex: 0, -1 and positive values.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> <code>tabindex="0"</code> puts an element into the natural Tab order, <code>tabindex="-1"</code> makes it focusable by script but not by Tab, and positive values force an order and should never be used.</p>
+<ul>
+  <li><strong><code>0</code>:</strong> for a custom widget that must be reachable with Tab when no native element fits, at its DOM position. Also for a scrollable region that needs keyboard scrolling.</li>
+  <li><strong><code>-1</code>:</strong> for focus moved by code: a heading after a route change, a dialog container, an error summary. Also the inactive items of a roving tabindex group.</li>
+  <li><strong>Positive:</strong> jumps ahead of everything with <code>0</code> in numeric order. It is unmaintainable, and any new element ends up in the wrong place. Fix the DOM order instead.</li>
+  <li><strong>Default:</strong> links, buttons and form controls are already focusable, so adding <code>tabindex="0"</code> to them is redundant.</li>
+</ul>
+<p><strong>Related rule.</strong> The Tab order follows the DOM, so write HTML in reading order. Reordering with CSS makes focus jump visually (WCAG 2.4.3).</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why put tabindex -1 on a heading? (So that script can focus it after navigation, without adding a Tab stop.)</li>
+  <li>Should all non-interactive elements be focusable for screen readers? (No. Screen readers read static text without focus. Extra Tab stops only slow down keyboard users.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How would you build a keyboard-accessible tabs or menu component?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Follow the WAI-ARIA Authoring Practices pattern: correct roles and states, a roving tabindex so the group is one Tab stop, arrow keys inside it, Home and End, and Escape where relevant.</p>
+<ul>
+  <li><strong>Roles:</strong> <code>tablist</code>, <code>tab</code>, <code>tabpanel</code>, linked with <code>aria-controls</code> and <code>aria-labelledby</code>.</li>
+  <li><strong>State:</strong> <code>aria-selected</code> on the current tab, kept in step with the visible panel.</li>
+  <li><strong>Focus:</strong> roving tabindex. Only the selected tab has <code>tabindex="0"</code>, and the panel can be a Tab stop too.</li>
+  <li><strong>Keys:</strong> Left and Right (wrapping), Home and End, and Enter or Space where activation is manual.</li>
+  <li><strong>Visible focus</strong> on each tab, and sufficient contrast.</li>
+</ul>
+<p><strong>Evidence.</strong> In my test, four plain buttons took 5 Tab presses to pass, and the roving version took one stop for the tabs, one for the panel and then moved on, with arrow keys moving and wrapping correctly.</p>
+<p><strong>For a menu.</strong> A button with <code>aria-expanded</code> and <code>aria-controls</code>, Enter and Space or Down to open, arrows to move, Escape to close and return focus to the button.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Automatic or manual activation? (Automatic selects as focus moves, which is fine when panels load instantly. Use manual when switching is slow.)</li>
+  <li>Why not build it yourself? (A tested library such as Radix, React Aria or the Angular CDK already handles the edge cases.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. What are skip links and keyboard traps, and how do you do focus styles correctly?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A skip link lets keyboard users jump past repeated navigation. A keyboard trap is a place where focus enters and cannot leave. Focus styles must always be visible, which <code>:focus-visible</code> helps with.</p>
+<ul>
+  <li><strong>Skip link:</strong> the first focusable element, hidden until focused, pointing at <code>main</code> (which has <code>tabindex="-1"</code>). In my test it skipped eight menu links in one keypress.</li>
+  <li><strong>Trap:</strong> usually a handler that swallows Tab, or an embedded widget. Test by tabbing into and out of everything. Modals trap on purpose and must offer Escape and a close button.</li>
+  <li><strong>Focus style:</strong> never <code>outline: none</code> alone. Use <code>:focus-visible</code> with a 3 to 1 contrast outline and an offset, and an outline that survives forced-colors mode.</li>
+  <li><strong>Not obscured:</strong> sticky headers must not cover the focused element, so use <code>scroll-margin</code>.</li>
+</ul>
+<p><strong>Why it matters.</strong> Without a visible indicator, a keyboard user does not know where they are, and without a skip link, every page costs dozens of keystrokes.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why :focus-visible rather than :focus? (It shows the ring for keyboard use and often not for mouse clicks, so designers stop removing it.)</li>
+  <li>How do you find traps automatically? (You mostly cannot. Tab through every widget, including third-party embeds.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 6.4 -->
+<h2 id="s6-screenreaders">Screen readers</h2>
+<p class="overview">A screen reader turns the accessibility tree into speech or braille. This topic explains how screen readers work and which ones matter, how announcements and live regions behave, and how to write alternative text, names, forms, tables and hidden content so that the result makes sense when heard instead of seen. It ends with how to test with a screen reader yourself.</p>
+
+<h3 id="s6-sr-how">How screen readers work</h3>
+<p>
+  A screen reader is software that reads the <strong>accessibility tree</strong> (not the pixels) and presents it as speech or braille. Users do not read a page from top to bottom. They <strong>navigate</strong>: by heading, by landmark, by link, by form field, by table, using one-key shortcuts. The screen reader announces each thing with its <strong>role, name and state</strong>: "Add to cart, button", "Email, edit text, required, invalid entry", "Main navigation, navigation landmark, list of 3 items". The mission of accessible markup is to make that announcement correct. <a class="figref" href="#f6-sr-table"></a> lists the main screen readers.
+</p>
+<figure class="diagram" id="f6-sr-table">
+  <table class="stack">
+    <thead><tr><th>Screen reader</th><th>Platform</th><th>Cost</th><th>Usually paired with</th></tr></thead>
+    <tbody>
+      <tr><td>NVDA</td><td>Windows</td><td>Free, open source</td><td>Firefox, Chrome, Edge</td></tr>
+      <tr><td>JAWS</td><td>Windows</td><td>Paid</td><td>Chrome, Edge (and Firefox)</td></tr>
+      <tr><td>Narrator</td><td>Windows (built in)</td><td>Free</td><td>Edge</td></tr>
+      <tr><td>VoiceOver</td><td>macOS and iOS (built in)</td><td>Free</td><td>Safari</td></tr>
+      <tr><td>TalkBack</td><td>Android (built in)</td><td>Free</td><td>Chrome</td></tr>
+      <tr><td>Orca</td><td>Linux</td><td>Free, open source</td><td>Firefox</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Common screen readers with their platform, cost and usual browser pairing (VERIFY current survey data)</figcaption>
+</figure>
+<p>
+  Two modes explain a lot of behaviour. In <strong>browse mode</strong> (NVDA and JAWS call it browse or virtual mode), the screen reader owns the keyboard: arrow keys read line by line and single letters jump (<code>H</code> for the next heading, <code>K</code> for a link, <code>F</code> for a form field). When focus enters a form field or an application widget it switches to <strong>focus mode</strong> (also called forms or application mode), where keys go to the page so that you can type and use arrows. Web authors influence this: an element with <code>role="application"</code> forces focus mode and takes away the user's navigation shortcuts, so avoid it. The practical lesson for developers is to <strong>test in the pair that your users have</strong>, because the same markup can sound different between NVDA with Firefox, JAWS with Chrome and VoiceOver with Safari.
+</p>
+
+<h3 id="s6-live">Announcements and live regions</h3>
+<p>
+  When content changes without a page load, such as "Item added to cart", a validation message or a search result count, a screen reader will not notice unless the page says so. A <strong>live region</strong> is an element that the screen reader watches: when its content changes, the change is announced. <a class="figref" href="#f6-live"></a> compares the options.
+</p>
+<figure class="diagram" id="f6-live">
+  <table class="stack">
+    <thead><tr><th>Mechanism</th><th>Behaviour</th><th>Use for</th></tr></thead>
+    <tbody>
+      <tr><td><code>aria-live="polite"</code></td><td>Announces after the screen reader finishes the current speech</td><td>Status updates: "3 results", "Saved", "Item added"</td></tr>
+      <tr><td><code>aria-live="assertive"</code></td><td>Interrupts the current speech</td><td>Urgent errors that block the user: "Payment failed", "Session expiring"</td></tr>
+      <tr><td><code>role="status"</code></td><td>Implicit polite live region, atomic</td><td>The standard role for status messages</td></tr>
+      <tr><td><code>role="alert"</code></td><td>Implicit assertive live region, atomic</td><td>Errors and warnings. Use sparingly: each one interrupts</td></tr>
+      <tr><td><code>aria-atomic="true"</code></td><td>Reads the whole region, not only the changed part</td><td>Short messages where the changed text alone makes no sense</td></tr>
+      <tr><td><code>aria-busy="true"</code></td><td>Tells the screen reader to wait until updating ends</td><td>A region being rebuilt, a loading list</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Live region mechanisms, how each behaves and when to use it</figcaption>
+</figure>
+<p>
+  The rules that make live regions work, in the order that bites people: <strong>the region must exist before the change</strong>. A region that is inserted into the DOM together with its text is often not announced, so create it at page load, empty, and change its text later. <strong>Repeating the same text</strong> may not be announced the second time, because nothing changed, so clear it first. <strong>Do not announce everything</strong>: a stream of polite messages is noise, and assertive ones are rude. And <strong>do not move focus <em>and</em> announce the same thing</strong>, since the user hears it twice. The file creates one polite and one assertive region at start-up and a function that clears, waits and sets the text, and the test verifies the contract in a real browser: both regions existed before the first call, the same message sent twice produced two text changes, and the assertive region took the error. It cannot verify the speech itself, so the real check is a screen reader (see the last subtopic of this topic).
+</p>
+<pre><code class="language-javascript" data-src="06-accessibility/announcer.js"></code></pre>
+<pre><code class="language-javascript" data-src="06-accessibility/live-regions.js"></code></pre>
+
+<h3 id="s6-alt">Alternative text for images</h3>
+<p>
+  Every image needs a <strong>decision</strong>, not a default. The question is what the image <em>does</em> in context. <a class="figref" href="#f6-alt-flow"></a> turns it into a sequence. A screen reader reads the <code>alt</code> text in place of the image. If there is no <code>alt</code> attribute at all, many screen readers read the file name (<code>IMG_2041.jpg</code>), which is noise. If <code>alt=""</code> (empty, but present), the image is skipped: that is the right answer for decoration.
+</p>
+<figure class="diagram" id="f6-alt-flow">
+  <pre class="mermaid">
+flowchart TB
+  A["An image"] -->|"ask"| B{"Does it add meaning?"}
+  B -->|"no, decoration"| C["alt empty, or a CSS background"]
+  B -->|"yes"| D{"Is it a link or button?"}
+  D -->|"yes"| E["alt describes the action or destination"]
+  D -->|"no"| F{"Is it a chart or a complex image?"}
+  F -->|"yes"| G["Short alt plus a longer text nearby"]
+  F -->|"no"| H["alt states what it shows, briefly"]
+  </pre>
+  <figcaption>Deciding what alt text an image needs</figcaption>
+  <p class="credit">Concept: the alt decision tree from the W3C WAI Images tutorial and web.dev's Learn Accessibility images lesson. Redrawn from scratch, no image copied.</p>
+</figure>
+<figure class="diagram" id="f6-alt-table">
+  <table class="stack">
+    <thead><tr><th>Image</th><th>Poor alt</th><th>Good alt</th></tr></thead>
+    <tbody>
+      <tr><td>Decorative divider or background flourish</td><td><code>alt="divider line"</code></td><td><code>alt=""</code></td></tr>
+      <tr><td>Product photo on a product page</td><td><code>alt="image"</code>, <code>alt="IMG_2041.jpg"</code></td><td><code>alt="Blue trail running shoe, side view"</code></td></tr>
+      <tr><td>Logo that links to the home page</td><td><code>alt="logo"</code></td><td><code>alt="Shop, home page"</code></td></tr>
+      <tr><td>Icon button (a magnifier for search)</td><td><code>alt="magnifying glass"</code></td><td>Name the button: <code>aria-label="Search"</code>, icon with <code>alt=""</code> or <code>aria-hidden</code></td></tr>
+      <tr><td>Chart of monthly sales</td><td><code>alt="chart"</code></td><td>Short alt with the main finding, and the data in a table or text below</td></tr>
+      <tr><td>Photo of a person in an article, caption beside it</td><td>Repeats the caption word for word</td><td>Describe what the caption does not, or leave empty if it already says everything</td></tr>
+      <tr><td>Screenshot of text</td><td><code>alt="screenshot"</code></td><td>The text itself. Better: real text instead of an image of text</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Alt text examples: poor and good for common cases</figcaption>
+</figure>
+<p>
+  Style rules. <strong>Do not start with "image of" or "picture of"</strong>, since the role is already announced. Keep it short (a sentence or less, no hard limit, VERIFY the guidance of the tool you use). Describe what matters in <em>this</em> context: a photo of a coat on a shop page needs the colour and style, the same photo in a news story about the weather needs something else. For <strong>SVG</strong>, use <code>role="img"</code> with a <code>&lt;title&gt;</code> or <code>aria-label</code>, or <code>aria-hidden="true"</code> for decoration. For <strong>user-generated images</strong>, ask the author for a description at upload, and for <strong>CMS</strong> content make alt a required field, with an explicit "decorative" checkbox. A machine-generated caption can be a starting point, never an unreviewed answer.
+</p>
+
+<h3 id="s6-names">Accessible names for buttons, links and icons</h3>
+<p>
+  Every interactive control needs a name, because the screen reader announces "button" and then the name. An <strong>icon-only button</strong> with no text is announced as just "button", which is useless. A <strong>link</strong> named "Click here" or "Read more" is meaningless when the screen reader user lists the links on the page, and a page with twenty "Read more" links reads as twenty identical items. <a class="figref" href="#f6-names"></a> shows the fixes.
+</p>
+<figure class="diagram" id="f6-names">
+  <table class="stack">
+    <thead><tr><th>Problem</th><th>Markup</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td>Icon button with no name</td><td><code>&lt;button&gt;&lt;svg .../&gt;&lt;/button&gt;</code></td><td><code>&lt;button aria-label="Close banner"&gt;&lt;svg aria-hidden="true" .../&gt;&lt;/button&gt;</code></td></tr>
+      <tr><td>Link text without context</td><td><code>&lt;a href&gt;Read more&lt;/a&gt;</code></td><td><code>&lt;a href&gt;Read more&lt;span class="visually-hidden"&gt; about the summer sale&lt;/span&gt;&lt;/a&gt;</code>, or use <code>aria-label</code> that starts with the visible text</td></tr>
+      <tr><td>Several links with the same name and different targets</td><td>Three "Download" links</td><td>"Download annual report (PDF)", "Download price list (PDF)"</td></tr>
+      <tr><td>Image link with empty alt</td><td><code>&lt;a href&gt;&lt;img src alt=""&gt;&lt;/a&gt;</code></td><td>Put the destination in the alt: <code>alt="Shop, home page"</code></td></tr>
+      <tr><td>Visible text and name differ</td><td>Shows "Search", name is "Find products"</td><td>Make the name start with the visible text (WCAG 2.5.3)</td></tr>
+      <tr><td>Link that opens a new window or a file</td><td>No warning</td><td>Say so in the name or in text: "(opens in a new tab)", "(PDF, 2 MB)"</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Missing or unclear names for buttons, links and icons, and the fix for each</figcaption>
+</figure>
+<p>
+  Use a <strong>visually hidden</strong> class for text that only assistive technology should get (see the hiding subtopic), and prefer <strong>visible</strong> text whenever there is room, because it helps everyone and keeps the voice control name correct. For an icon button, a visible tooltip on hover and focus helps sighted users who do not recognise the icon.
+</p>
+
+<h3 id="s6-forms">Accessible forms</h3>
+<p>
+  Forms are where accessibility failures cost users the most, because they block sign-ups, payments and applications. The rules are simple and widely broken. Every field needs a <strong>programmatic label</strong>: a <code>&lt;label for&gt;</code> tied to the input's <code>id</code> (clicking the label then also focuses the field, a bigger target). A <strong>placeholder is not a label</strong>: it disappears when you type, is usually low contrast, is not reliably announced, and it puts the instruction where you can no longer see it. <strong>Instructions and hints</strong> go in text linked with <code>aria-describedby</code>. <strong>Required</strong> fields use the <code>required</code> attribute (or <code>aria-required</code>) as well as a visible mark. Groups of related controls (radio buttons, checkboxes) go inside a <strong><code>&lt;fieldset&gt;</code> with a <code>&lt;legend&gt;</code></strong>, which is read before each option.
+</p>
+<p>
+  <strong>Errors</strong> need four things: be shown in text, not only by colour or an icon; say what is wrong and how to fix it ("Email must include an @ sign", not "Invalid input"); be <strong>tied to the field</strong> (<code>aria-describedby</code> and <code>aria-invalid="true"</code>); and be <strong>announced</strong>. The usual pattern for a form with several errors is an <strong>error summary</strong> at the top, moved to focus when submission fails (<code>tabindex="-1"</code>), with a link to each field, while each field also has its own message. Also use the right <code>type</code> and <code>autocomplete</code> values, so that browsers and password managers can fill the field (WCAG 1.3.5 and 3.3.8), and never block paste.
+</p>
+<figure class="diagram" id="f6-forms">
+  <table class="stack">
+    <thead><tr><th>Need</th><th>Do</th><th>Do not</th></tr></thead>
+    <tbody>
+      <tr><td>Label</td><td><code>&lt;label for="email"&gt;</code> with a matching <code>id</code></td><td>Placeholder as the only label, or a label that is not associated</td></tr>
+      <tr><td>Hint</td><td>Visible text referenced by <code>aria-describedby</code></td><td>A tooltip that only shows on hover</td></tr>
+      <tr><td>Required</td><td><code>required</code> plus a visible "(required)" or a legend that explains the asterisk</td><td>A red asterisk with no explanation, or colour alone</td></tr>
+      <tr><td>Group</td><td><code>&lt;fieldset&gt;&lt;legend&gt;</code> for radios and checkboxes</td><td>A bold paragraph above the radios</td></tr>
+      <tr><td>Error</td><td>Text next to the field, <code>aria-invalid</code>, <code>aria-describedby</code>, summary with focus</td><td>Red border only, or a toast that disappears</td></tr>
+      <tr><td>Autofill</td><td>The right <code>type</code> and <code>autocomplete</code> token</td><td>Disabling paste, or custom inputs that password managers cannot see</td></tr>
+      <tr><td>Submit</td><td>A real <code>button type="submit"</code></td><td>A div that acts as the button</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Form accessibility: what to do and what to avoid for each part of a form</figcaption>
+</figure>
+<p>
+  The script prints the accessible name, state and description of each field in two versions of the same sign-in form. In the first, the fields have placeholders only, the error is a red <code>div</code> that is not connected to anything, and the "button" is a div that does not appear as a control at all. In the second, the email field is announced with the name "Email", is marked <strong>required</strong> and <strong>invalid</strong>, and has the description "We only use it to sign you in. Error: email must include an @ sign.", which is read after the name. The password field has its hint as a description, the radio buttons sit in a group named "Remember me for", and the error summary is an alert that takes focus.
+</p>
+<pre><code class="language-javascript" data-src="06-accessibility/form-a11y.js"></code></pre>
+
+<h3 id="s6-tables">Accessible tables</h3>
+<p>
+  Use a <code>&lt;table&gt;</code> for tabular data, and <strong>not</strong> for layout. Screen readers navigate tables by cell, and for each cell they read the <strong>row and column headers</strong> so that the user knows what the number means: "Price, Trail Shoe: 89". That works only if the headers are real <code>&lt;th&gt;</code> elements, with <code>scope="col"</code> or <code>scope="row"</code> (or <code>id</code> and <code>headers</code> for complex tables), and the table has a <strong>caption</strong> (<code>&lt;caption&gt;</code>) as its name. Avoid merged cells where you can, because they make the header relationships hard to express. For sorting, put a <code>&lt;button&gt;</code> inside the header cell and set <code>aria-sort="ascending"</code> on the <code>th</code>. For very wide tables, make the container scrollable with <code>tabindex="0"</code>, a label and a role, so that keyboard users can scroll it.
+</p>
+<pre><code class="language-html">&lt;table&gt;
+  &lt;caption&gt;Orders this month&lt;/caption&gt;
+  &lt;thead&gt;
+    &lt;tr&gt;
+      &lt;th scope="col"&gt;Order&lt;/th&gt;
+      &lt;th scope="col" aria-sort="descending"&gt;&lt;button type="button"&gt;Total&lt;/button&gt;&lt;/th&gt;   &lt;!-- sort control inside the header --&gt;
+      &lt;th scope="col"&gt;Status&lt;/th&gt;
+    &lt;/tr&gt;
+  &lt;/thead&gt;
+  &lt;tbody&gt;
+    &lt;tr&gt;&lt;th scope="row"&gt;#1042&lt;/th&gt;&lt;td&gt;89.00&lt;/td&gt;&lt;td&gt;Shipped&lt;/td&gt;&lt;/tr&gt;   &lt;!-- row header: the order number names the row --&gt;
+    &lt;tr&gt;&lt;th scope="row"&gt;#1043&lt;/th&gt;&lt;td&gt;12.50&lt;/td&gt;&lt;td&gt;Pending&lt;/td&gt;&lt;/tr&gt;
+  &lt;/tbody&gt;
+&lt;/table&gt;
+&lt;div role="region" aria-label="Wide report, scrollable" tabindex="0" style="overflow-x:auto"&gt;...a wider table...&lt;/div&gt;</code></pre>
+<figure class="diagram" id="f6-tables">
+  <table class="stack">
+    <thead><tr><th>Feature</th><th>Markup</th><th>What a screen reader does</th></tr></thead>
+    <tbody>
+      <tr><td>Table name</td><td><code>&lt;caption&gt;</code></td><td>Announces the table by name and its size ("table with 3 columns and 2 rows")</td></tr>
+      <tr><td>Column header</td><td><code>&lt;th scope="col"&gt;</code></td><td>Reads the column header when you move between rows</td></tr>
+      <tr><td>Row header</td><td><code>&lt;th scope="row"&gt;</code></td><td>Reads the row header when you move across columns</td></tr>
+      <tr><td>Sort state</td><td><code>aria-sort</code> on the <code>th</code></td><td>Announces "sorted ascending"</td></tr>
+      <tr><td>Layout table</td><td>Avoid. If unavoidable, <code>role="presentation"</code></td><td>Reads as plain text, with no table navigation</td></tr>
+      <tr><td>Interactive grid</td><td><code>role="grid"</code> and the grid keyboard pattern</td><td>Only for spreadsheet-like tables with arrow-key cell navigation. Plain data tables should not use it</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Table markup and how a screen reader uses it</figcaption>
+</figure>
+
+<h3 id="s6-hiding">Hiding content properly</h3>
+<p>
+  "Hidden" means different things to different users, and the wrong technique hides content from the wrong group. The script tests eight techniques and reports four facts for each: whether it is <strong>seen</strong>, whether it is in the accessibility tree and so <strong>heard</strong>, whether a Tab can reach a link inside it, and whether it takes space (<a class="figref" href="#f6-hiding"></a>).
+</p>
+<figure class="diagram" id="f6-hiding">
+  <table class="stack">
+    <thead><tr><th>Technique</th><th>Seen</th><th>Heard</th><th>Tab reaches a link inside</th><th>Use it for</th></tr></thead>
+    <tbody>
+      <tr><td><code>display: none</code>, <code>hidden</code></td><td>No</td><td>No</td><td>No</td><td>Content nobody should get</td></tr>
+      <tr><td><code>visibility: hidden</code></td><td>No</td><td>No</td><td>No</td><td>The same, keeping the space</td></tr>
+      <tr><td><code>aria-hidden="true"</code></td><td>Yes</td><td>No</td><td><strong>Yes</strong></td><td>Decoration only. Never on focusable content</td></tr>
+      <tr><td>Visually-hidden class</td><td>No</td><td>Yes</td><td>Yes</td><td>Text for screen readers only</td></tr>
+      <tr><td><code>opacity: 0</code></td><td>No</td><td>Yes</td><td>Yes</td><td>Animations, not hiding</td></tr>
+      <tr><td>Off-screen (<code>left: -9999px</code>)</td><td>No</td><td>Yes</td><td>Yes</td><td>The old way of the visually-hidden class</td></tr>
+      <tr><td><code>inert</code></td><td>Yes</td><td>Yes in this test (VERIFY per browser)</td><td>No</td><td>Disabling a region, such as the page behind a modal</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Techniques for hiding content, and who can still reach it (measured in Chromium)</figcaption>
+</figure>
+<p>
+  Two results are worth remembering. <code>opacity: 0</code> and moving content off-screen are <em>invisible but still read aloud and still focusable</em>, so a keyboard user can land on something that cannot be seen. And <code>aria-hidden="true"</code> is silent but a link inside it can still take focus, so a screen reader user gets focus on an unannounced element. The standard "visually hidden" class (a 1-pixel clipped box, not moved off-screen) is the right tool for text that only assistive technology should read:
+</p>
+<pre><code class="language-html">&lt;style&gt;
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap;
+  }
+&lt;/style&gt;
+&lt;button&gt;Delete &lt;span class="visually-hidden"&gt;invoice 1042&lt;/span&gt;&lt;/button&gt;</code></pre>
+<pre><code class="language-javascript" data-src="06-accessibility/hiding-content.js"></code></pre>
+
+<h3 id="s6-sr-testing">How to test with a screen reader</h3>
+<p>
+  Automated tools cannot tell you what a page <em>sounds</em> like. A short manual pass with a real screen reader finds problems that nothing else does, and you do not have to be an expert to find the worst ones. A practical method: pick one pairing (NVDA with Firefox or Chrome on Windows, or VoiceOver with Safari on a Mac), <strong>turn off the monitor or look away</strong> for the first pass, and complete one key task: load the page, find the main heading, use the navigation, fill and submit a form with a mistake, open and close a dialog. <a class="figref" href="#f6-sr-commands"></a> lists the few commands to learn first.
+</p>
+<figure class="diagram" id="f6-sr-commands">
+  <table class="stack">
+    <thead><tr><th>Task</th><th>NVDA (Windows)</th><th>VoiceOver (macOS)</th></tr></thead>
+    <tbody>
+      <tr><td>Start and stop</td><td>Ctrl+Alt+N to start. Insert+Q to quit</td><td>Cmd+F5 to toggle</td></tr>
+      <tr><td>Stop speech</td><td>Ctrl</td><td>Ctrl</td></tr>
+      <tr><td>Read on from here</td><td>Insert+Down arrow</td><td>VO+A (VO is Ctrl+Option)</td></tr>
+      <tr><td>Next heading, landmark, link, form field</td><td>H, D, K, F (Shift for previous)</td><td>Use the rotor: VO+U, then arrows</td></tr>
+      <tr><td>List of headings, links, landmarks</td><td>Insert+F7</td><td>VO+U (rotor)</td></tr>
+      <tr><td>Next Tab stop</td><td>Tab</td><td>Tab, or VO+Right arrow to move through all items</td></tr>
+      <tr><td>Interact with a widget</td><td>Enter, or the screen reader switches mode</td><td>VO+Shift+Down arrow to interact</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The first screen reader commands to learn on NVDA and VoiceOver (VERIFY against your version)</figcaption>
+</figure>
+<p>
+  What to listen for: does each control announce a sensible <strong>name, role and state</strong>? Does the heading list read like an outline? Are error messages and status updates announced without moving the user's place? Is anything announced twice, or not at all? Does focus end up where it should after a route change or a dialog? Is there text that sounds wrong because of a missing <code>lang</code>? Test on a <strong>mobile screen reader</strong> as well (VoiceOver on iOS, TalkBack on Android) if you serve mobile web, since touch exploration works differently. Capture each finding with the screen reader, the browser, the steps and what you heard, so a developer can reproduce it.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. How does a screen reader work, and how does it affect how you write HTML?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> It reads the browser's accessibility tree and presents each element's role, name and state as speech or braille. Users navigate by structure (headings, landmarks, links, form fields) and not line by line.</p>
+<ul>
+  <li><strong>What it announces:</strong> for example "Add to cart, button", "Email, edit text, required, invalid", "Main, landmark".</li>
+  <li><strong>Navigation:</strong> one-key shortcuts jump between headings, links, landmarks and fields, so a page without structure is slow to use.</li>
+  <li><strong>Modes:</strong> browse mode, where the screen reader owns the keys, and focus mode inside form fields and widgets. <code>role="application"</code> forces focus mode and removes navigation, so avoid it.</li>
+  <li><strong>Common tools:</strong> NVDA and JAWS on Windows, VoiceOver on Apple devices, TalkBack on Android.</li>
+</ul>
+<p><strong>Effect on code.</strong> Use semantic elements so that roles are right, give every control a name, keep state attributes true, and structure the page with landmarks and headings. Test in a realistic pairing, since NVDA with Firefox, JAWS with Chrome and VoiceOver with Safari can differ.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Does a screen reader read the visual page? (No. It reads the accessibility tree, which is why pictures need text and layout tricks do not matter.)</li>
+  <li>What is the rotor? (A VoiceOver list of headings, links, landmarks or form controls to navigate by.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How do live regions work, and how do you announce a status or an error?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A live region is an element whose changes a screen reader announces. <code>aria-live="polite"</code> (or <code>role="status"</code>) waits for the user to finish, and <code>assertive</code> (or <code>role="alert"</code>) interrupts.</p>
+<ul>
+  <li><strong>Create it early:</strong> the region must exist in the DOM before its text changes. A region inserted with its text is often missed.</li>
+  <li><strong>Change the text:</strong> setting <code>textContent</code> triggers the announcement. To repeat the same message, clear it first and set it again after a short delay.</li>
+  <li><strong>Polite or assertive:</strong> polite for status ("3 results", "Saved"). Assertive only for errors that block the user.</li>
+  <li><strong>Atomic:</strong> <code>aria-atomic="true"</code> reads the whole message, which suits short statuses.</li>
+  <li><strong>Avoid noise:</strong> announcing too much is as bad as announcing nothing, and moving focus to a message that is also announced makes it read twice.</li>
+</ul>
+<p><strong>Testing.</strong> In my test, both regions existed before the first call, repeating a message produced two changes, and the assertive region took the error. Playwright cannot hear speech, so I confirm with NVDA or VoiceOver.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>When use role="alert"? (For errors and warnings that need immediate attention. It is an assertive, atomic live region.)</li>
+  <li>How do you announce a route change? (Move focus to the new heading and update the title. A live region is a backup.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you write alt text, accessible names for icons and links, and accessible forms?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Decide what each thing does in context, then give it a short accurate name. Decorative images get an empty alt, informative ones a brief description, controls a name that matches their visible text, and form fields a real label.</p>
+<ul>
+  <li><strong>Alt text:</strong> <code>alt=""</code> for decoration. For informative images, say what matters in this context, without "image of". Links and buttons get the destination or action. Charts get a short alt plus a table or text.</li>
+  <li><strong>Icon buttons:</strong> <code>aria-label</code> on the button and <code>aria-hidden</code> on the icon.</li>
+  <li><strong>Links:</strong> text that makes sense out of context. No "click here" and no ten identical "Read more".</li>
+  <li><strong>Forms:</strong> a <code>label for</code> every field (never a placeholder alone), hints through <code>aria-describedby</code>, <code>required</code>, <code>fieldset</code> and <code>legend</code> for groups.</li>
+  <li><strong>Errors:</strong> text, tied to the field with <code>aria-describedby</code> and <code>aria-invalid</code>, with a summary that takes focus.</li>
+</ul>
+<p><strong>Evidence.</strong> In my test the form with placeholders had no real labels, an unlinked red error and a div for a button. The labelled version announced "Email, required, invalid" with the hint and the error as its description.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if there is no alt attribute at all? (Many screen readers read the file name. Always set it, even if empty.)</li>
+  <li>Placeholder or label? (Label. The placeholder vanishes when you type and is often low contrast.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. display none, aria-hidden or a visually hidden class: which hides what, and how do you test with a screen reader?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> <code>display: none</code> hides from everyone. <code>aria-hidden="true"</code> hides from assistive technology only, but leaves the element focusable. A visually hidden class hides from sight but not from screen readers.</p>
+<ul>
+  <li><strong><code>display: none</code> or <code>hidden</code>:</strong> not seen, not heard, not focusable. For content nobody should get.</li>
+  <li><strong><code>aria-hidden="true"</code>:</strong> seen, but not heard, and a link inside can still be focused. Use it for decoration (an icon beside text), never on focusable content.</li>
+  <li><strong>Visually hidden class:</strong> a 1-pixel clipped box. Not seen, but heard. For text that only assistive technology needs.</li>
+  <li><strong>Traps:</strong> <code>opacity: 0</code> and off-screen positioning are invisible but still read aloud and focusable.</li>
+  <li><strong><code>inert</code>:</strong> disables a region, such as the page behind a dialog.</li>
+</ul>
+<p><strong>Testing with a screen reader.</strong> Pick a pairing such as NVDA with Firefox or VoiceOver with Safari. Complete one task by sound alone: use the heading list and the landmarks, fill a form with an error, open and close a dialog. Listen for names, roles and states, and check focus and announcements. Record the screen reader, browser, steps and what you heard.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Do you need to test on every screen reader? (No. Cover one on desktop and one on mobile, and rely on correct semantics for the rest.)</li>
+  <li>Can automated tests replace this? (No. They cannot judge how a page sounds or whether the order makes sense.)</li>
+</ul>
+</div>
+</div>

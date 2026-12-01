@@ -35,44 +35,52 @@
     },
     {
       "number": 6,
+      "title": "Accessibility",
+      "slug": "accessibility",
+      "status": "done",
+      "note": "Semantic HTML and ARIA, keyboard, screen readers, focus, visual design, tools, remediation. Internationalization is a separate later chapter."
+    },
+    {
+      "number": 7,
       "title": "Rendering Patterns: CSR, SSR, SSG, ISR",
       "slug": "rendering-patterns",
       "status": "planned",
       "note": "Chapter 3 topic 'Rendering patterns' already compares CSR, SSR, SSG, ISR, streaming, islands and RSC. Make this chapter framework-specific implementation depth, or merge it."
     },
     {
-      "number": 7,
+      "number": 8,
       "title": "Component and Application Architecture",
       "slug": "app-architecture",
       "status": "planned"
     },
     {
-      "number": 8,
+      "number": 9,
       "title": "Micro-Frontends and Monorepos",
       "slug": "micro-frontends",
       "status": "planned"
     },
     {
-      "number": 9,
-      "title": "Accessibility and Internationalization",
-      "slug": "a11y-i18n",
-      "status": "planned"
-    },
-    {
       "number": 10,
-      "title": "Testing and Quality",
-      "slug": "testing",
+      "title": "Internationalization and Localization",
+      "slug": "i18n",
       "status": "planned",
-      "note": "Monitoring and observability are now in Chapter 5, so this chapter covers testing only."
+      "note": "Accessibility is now in Chapter 6, so this chapter covers i18n and l10n only (locale, plural rules, RTL, dates and numbers, translation workflow)."
     },
     {
       "number": 11,
+      "title": "Testing and Quality",
+      "slug": "testing",
+      "status": "planned",
+      "note": "Monitoring is in Chapter 5 and accessibility testing in Chapter 6, so this chapter covers the testing strategy."
+    },
+    {
+      "number": 12,
       "title": "How to Approach a Frontend System Design Interview (RADIO)",
       "slug": "radio-approach",
       "status": "planned"
     },
     {
-      "number": 12,
+      "number": 13,
       "title": "Case Studies",
       "slug": "case-studies",
       "status": "planned"
