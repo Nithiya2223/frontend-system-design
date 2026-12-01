@@ -1701,3 +1701,276 @@ flowchart TB
 </ul>
 </div>
 </div>
+
+<h2 class="part newpage">Common mistakes</h2>
+<ul>
+  <li><strong>Testing implementation, not behaviour.</strong> Tests that read state, call private methods or snapshot markup break on every refactor. Test what the user sees and does.</li>
+  <li><strong>Finding elements by class or position.</strong> CSS paths break when the layout changes. Use role, label and text, and a test id only as a last resort.</li>
+  <li><strong>Sleeping instead of waiting.</strong> <code>waitForTimeout(2000)</code> is flaky when slow and wasteful when fast. Wait for a condition.</li>
+  <li><strong>Sharing state between tests.</strong> A shared account or database makes results depend on order. Create data per test.</li>
+  <li><strong>Mocking the thing you want to test.</strong> Replacing the API function hides a wrong URL. Mock at the network edge.</li>
+  <li><strong>Too many mocks.</strong> A test full of mocks proves that the mocks agree with themselves. Mock only boundaries.</li>
+  <li><strong>Mocks that drift from the API.</strong> The tests pass while production breaks. Add contract tests or generate mocks from a schema.</li>
+  <li><strong>Calling real third parties in tests.</strong> Payments, maps and analytics make tests slow and flaky. Stub them, and test the integration separately.</li>
+  <li><strong>The ice cream cone.</strong> Many slow end-to-end tests and few unit tests. Push checks down to the cheapest level that catches them.</li>
+  <li><strong>Treating coverage as a goal.</strong> 100% coverage with no real assertions catches almost nothing. Use it to find gaps, and use mutation testing to check quality.</li>
+  <li><strong>Updating snapshots without reading them.</strong> The diff is the whole point. If nobody reads it, delete the snapshot.</li>
+  <li><strong>Visual tests in a loose environment.</strong> Baselines from a laptop fail on the CI server. Pin the browser, operating system and fonts, and mask dynamic content.</li>
+  <li><strong>Hiding flakiness behind retries.</strong> Retries slow the suite and conceal real races. Track, own and fix flaky tests, or delete them.</li>
+  <li><strong>Testing fake timers wrongly.</strong> Forgetting to restore the clock leaks into other tests. Restore mocks after every test.</li>
+  <li><strong>Ignoring accessibility and performance in tests.</strong> Both regress silently. Add axe and budgets to the pipeline.</li>
+  <li><strong>Testing only Chromium.</strong> Safari and Firefox bugs reach users. Run the critical journeys on three engines.</li>
+  <li><strong>A pipeline nobody can wait for.</strong> A 40-minute pull request pipeline gets batched and bypassed. Parallelise, cache, and run slow checks on a schedule.</li>
+  <li><strong>No owner for the suite.</strong> A shared suite that nobody owns decays. Give each test and each pipeline an owner.</li>
+  <li><strong>Leaving flags in place.</strong> Old feature flags multiply the states to test. Give each flag an owner and an expiry date.</li>
+  <li><strong>Skipping production checks.</strong> Tests cannot reproduce real traffic. Use canaries, synthetic checks and monitoring, and add a test for every escaped bug.</li>
+</ul>
+
+<section class="cheatsheet">
+  <h2 class="part">Quick-revision cheat sheet</h2>
+  <table class="annot">
+    <caption>Problem to fix</caption>
+    <thead><tr><th>Situation</th><th>Use</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Pricing, parsing, state logic</strong></td><td>Unit tests (Vitest, Jest, node:test), exact values, boundaries</td><td>Fastest and most precise</td></tr>
+      <tr><td><strong>Screen with states and forms</strong></td><td>Component test, Testing Library or TestBed, queries by role, MSW for the network</td><td>Resembles use, still fast</td></tr>
+      <tr><td><strong>Critical journey</strong></td><td>Playwright end-to-end, stubbed third parties, data per test</td><td>Proves the pieces work together</td></tr>
+      <tr><td><strong>Flaky test</strong></td><td>Wait for conditions, isolate data, fix clock and seeds, read the trace</td><td>Flakiness is a test design problem</td></tr>
+      <tr><td><strong>Looks wrong, layout breaks</strong></td><td>Stories with visual snapshots in a pinned environment, masks</td><td>Assertions cannot see pixels</td></tr>
+      <tr><td><strong>API changed</strong></td><td>Consumer-driven contract, or schema checks</td><td>Fails the provider build early</td></tr>
+      <tr><td><strong>Accessibility</strong></td><td>Role queries, axe in components, stories and pages, keyboard paths, manual pass</td><td>Automation finds part of the problems</td></tr>
+      <tr><td><strong>Speed regression</strong></td><td>Bundle budget, Lighthouse CI, RUM in production</td><td>Functional tests do not see it</td></tr>
+      <tr><td><strong>Browser differences</strong></td><td>Three engines for critical paths, emulation for layout, real devices for the tail</td><td>Emulation is not an engine</td></tr>
+      <tr><td><strong>Risky release</strong></td><td>Feature flag, canary, rollback rule, synthetic check</td><td>Limits the blast radius</td></tr>
+    </tbody>
+  </table>
+  <div class="cols">
+    <h3>Shapes</h3>
+    <ul>
+      <li>Pyramid: many unit, few end-to-end.</li>
+      <li>Trophy: static base, mostly integration.</li>
+      <li>Closer to real use: more confidence, more cost.</li>
+    </ul>
+    <h3>Test doubles</h3>
+    <ul>
+      <li>Stub returns, spy records, mock expects, fake works.</li>
+      <li>Mock at the network, not the function.</li>
+    </ul>
+    <h3>Query order</h3>
+    <ul>
+      <li>Role, label, text, then test id.</li>
+      <li>Never class names or paths.</li>
+    </ul>
+    <h3>Measures</h3>
+    <ul>
+      <li>Coverage shows what ran.</li>
+      <li>Mutation score shows what is checked.</li>
+      <li>Track flake rate and run time.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="cheatsheet">
+  <h2 class="part">Testing tools compared</h2>
+  <table class="annot">
+    <caption>Tools at a glance (features and licences change, VERIFY)</caption>
+    <thead><tr><th>Tool</th><th>Kind</th><th>Best for</th><th>Weak spot</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Jest</strong></td><td>Unit and component runner</td><td>Established projects, React, all-in-one with mocks and snapshots</td><td>Slower than Vitest. ESM and TypeScript need set-up</td></tr>
+      <tr><td><strong>Vitest</strong></td><td>Unit and component runner</td><td>Vite projects, fast, Jest-like API, optional browser mode</td><td>Younger ecosystem. Differences from Jest in details</td></tr>
+      <tr><td><strong>node:test</strong></td><td>Built-in Node runner</td><td>Libraries and Node code with no dependencies</td><td>No DOM tools, fewer plugins</td></tr>
+      <tr><td><strong>Testing Library</strong></td><td>Component queries and events</td><td>Behaviour tests by role for React, Angular, Vue</td><td>jsdom has no layout. It is a library, not a runner</td></tr>
+      <tr><td><strong>Angular TestBed</strong></td><td>Angular component and service testing</td><td>Angular dependency injection, with Jasmine or Jest</td><td>Heavier set-up. Easy to test implementation</td></tr>
+      <tr><td><strong>MSW</strong></td><td>Network mocking</td><td>One set of handlers for tests, Storybook and development</td><td>Handlers can drift from the real API</td></tr>
+      <tr><td><strong>Playwright</strong></td><td>End-to-end, three engines</td><td>New projects, CI, cross-browser, parallel, tracing</td><td>Newer to teams on Selenium. Needs engine installs</td></tr>
+      <tr><td><strong>Cypress</strong></td><td>End-to-end in the browser</td><td>Interactive runner, component testing</td><td>Architecture limits. Parallel runs need a service or set-up</td></tr>
+      <tr><td><strong>Selenium</strong></td><td>End-to-end, WebDriver</td><td>Existing suites, many languages, device farms</td><td>More work for waiting and reporting</td></tr>
+      <tr><td><strong>Storybook</strong></td><td>Component workshop and tests</td><td>Stories per state, interaction tests, axe</td><td>Isolation only. Needs upkeep of stories</td></tr>
+      <tr><td><strong>Chromatic</strong></td><td>Visual testing service</td><td>Pinned snapshots of every story, review in the pull request</td><td>Paid at scale. Needs Storybook</td></tr>
+      <tr><td><strong>Pact</strong></td><td>Contract testing</td><td>Consumer-driven contracts across teams</td><td>Needs cooperation and a broker</td></tr>
+      <tr><td><strong>Lighthouse CI</strong></td><td>Lab performance checks</td><td>Budgets on pull requests</td><td>Noisy on shared machines. Lab data only</td></tr>
+      <tr><td><strong>axe-core</strong></td><td>Accessibility rules engine</td><td>Components, stories and pages</td><td>Finds only part of the problems</td></tr>
+      <tr><td><strong>Stryker</strong></td><td>Mutation testing</td><td>Checking the quality of critical suites</td><td>Slow, so run on changed code or nightly</td></tr>
+    </tbody>
+  </table>
+  <div class="cols">
+    <h3>Defaults I would pick</h3>
+    <ul>
+      <li>Vitest or Jest with Testing Library.</li>
+      <li>MSW for the network.</li>
+      <li>Playwright for end-to-end.</li>
+    </ul>
+    <h3>Add when needed</h3>
+    <ul>
+      <li>Storybook and Chromatic for a design system.</li>
+      <li>Pact for separate teams.</li>
+      <li>Stryker for critical logic.</li>
+    </ul>
+    <h3>Always</h3>
+    <ul>
+      <li>axe and Lighthouse budgets in CI.</li>
+      <li>Traces kept for failures.</li>
+    </ul>
+    <h3>Remember</h3>
+    <ul>
+      <li>Habits matter more than the tool.</li>
+      <li>One tool per level is easier to keep.</li>
+    </ul>
+  </div>
+</section>
+
+<h2 class="part newpage">Scenario-based practice questions</h2>
+<p>Ten situations of the kind interviewers set. Try each before reading the outline. The outlines give the order of thinking and the main points, and are not a complete essay.</p>
+
+<div class="scenario">
+<h3 class="q">S1. Your end-to-end checkout test fails one run in five in CI and never on a laptop. What do you do?</h3>
+<div class="answer">
+<ul>
+  <li>Do not add retries first. Download the trace of a failing run and see which step failed and what the page showed.</li>
+  <li>Look for the usual causes: a fixed sleep, a shared account or order, an animation or overlay that covers the button, a real third-party call, a slow CI machine and random data.</li>
+  <li>Run the test many times, alone and in parallel, to see whether it depends on order or load.</li>
+  <li>Fix the cause: web-first assertions, data created per test, stubbed provider, disabled animations, fixed clock.</li>
+  <li>Quarantine it with an owner while you fix it, and check that it is not a real race in the app.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S2. The dashboard shows 100% coverage and a bug reaches production. What went wrong, and what changes?</h3>
+<div class="answer">
+<ul>
+  <li>Coverage measures what ran, not what was checked. A test that calls a function and asserts nothing gives full coverage.</li>
+  <li>Reproduce the bug with a failing test at the cheapest level, then fix it. That is the new regression test.</li>
+  <li>Review the assertions around the code, and run mutation testing on the module to see how many plausible bugs survive.</li>
+  <li>Replace a coverage target with a floor, patch coverage and escaped-defect tracking.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S3. The pull request pipeline takes 45 minutes and developers batch their changes. Speed it up.</h3>
+<div class="answer">
+<ul>
+  <li>Measure time per job and per test first, to find the largest part.</li>
+  <li>Run lint, types and unit tests first, and stop early on failure.</li>
+  <li>Parallelise independent jobs, shard end-to-end tests across machines, and cache dependencies and build output.</li>
+  <li>Run only the affected tests in a large repository, and move checks that do not need a browser down to component tests.</li>
+  <li>Move slow checks (full browser matrix, mutation, load) to a nightly or release schedule. Set a target of about ten minutes and watch it.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S4. A refactor that changes no behaviour breaks 200 tests. What does it tell you, and what do you do?</h3>
+<div class="answer">
+<ul>
+  <li>The tests are coupled to implementation: snapshots of markup, class selectors, checks of internal state or calls.</li>
+  <li>Rewrite the highest-value tests to use roles, labels and text and to assert on visible outcomes, so they survive the next refactor.</li>
+  <li>Delete low-value snapshots, and keep the small ones that someone reads.</li>
+  <li>Set a review rule: a test must fail only when behaviour a user cares about changes.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S5. The backend team renamed a field and the web app broke in production although every test passed. How do you prevent a repeat?</h3>
+<div class="answer">
+<ul>
+  <li>The frontend tests used mocks that still had the old field, so they could not notice.</li>
+  <li>Add consumer-driven contract tests (Pact or similar), so that a rename fails the backend build and names the field.</li>
+  <li>Or generate types and mocks from an OpenAPI or GraphQL schema, and fail the build on breaking changes.</li>
+  <li>Add a small end-to-end smoke test against staging, announce breaking changes with versioning, and monitor errors by release.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S6. Users report a layout bug on iPhones that your tests never show. Find and prevent it.</h3>
+<div class="answer">
+<ul>
+  <li>Check the error and analytics data by browser and device to size the problem.</li>
+  <li>Reproduce it in WebKit (Playwright) or a real device. Emulation in Chromium changes the viewport, and not the engine.</li>
+  <li>Write a failing test (a screenshot or a layout assertion) and fix it.</li>
+  <li>Add WebKit to the projects that run the critical journeys, and write the support policy down.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S7. Visual tests fail on every pull request, and people approve the changes without looking. Fix the process.</h3>
+<div class="answer">
+<ul>
+  <li>Find the noise: baselines made on other machines, dates, animations, ads and random data.</li>
+  <li>Pin the environment (a container or a service), freeze the clock, seed data, disable animations and mask regions.</li>
+  <li>Use a small per-pixel tolerance, and limit the scope to stable components and key pages.</li>
+  <li>Require review of the diff by the owner, show images in the pull request, and track how many changes are approved.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S8. How do you test a search box that debounces input and cancels old requests?</h3>
+<div class="answer">
+<ul>
+  <li>Unit-test the controller with fake timers: typing "a", "ab", "abc" within the delay makes one request for "abc" after the delay.</li>
+  <li>Test cancellation: a slow response for an old query must not replace a newer one. Control the order of responses with fakes.</li>
+  <li>Component test with MSW: loading, results, empty and error states, queried by role. Check that the live region announces the count.</li>
+  <li>One end-to-end test of the real journey. Do not use sleeps.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S9. You join a startup with three developers and no tests. Where do you start?</h3>
+<div class="answer">
+<ul>
+  <li>Ask what must never break: sign-up, the core journey, payment. Keep the list short.</li>
+  <li>Turn on TypeScript and lint, then add unit tests for pricing and validation logic.</li>
+  <li>Add two to five end-to-end tests for the critical journeys, with traces in CI, and a fast pipeline.</li>
+  <li>Invest in error monitoring, flags and quick rollback, since these protect more than a large suite at this stage.</li>
+  <li>For each production bug, add a test at the cheapest level, and grow from there.</li>
+</ul>
+</div>
+</div>
+
+<div class="scenario">
+<h3 class="q">S10. You are rolling out a new checkout behind a feature flag. How do you test and release it?</h3>
+<div class="answer">
+<ul>
+  <li>Test both flag states in the automated suites, so the old flow keeps working.</li>
+  <li>Enable it for staff in production, then 1% of users, comparing payment success, error rate, conversion and Web Vitals with the control group.</li>
+  <li>Define the rollback rule before the release (for example a drop of an agreed size in payment success) and automate it if possible.</li>
+  <li>Run a synthetic order every few minutes, watch alerts, widen in steps, and remove the flag when done.</li>
+</ul>
+</div>
+</div>
+
+<h2 class="part newpage">Further reading</h2>
+<p>Primary sources worth opening after this chapter. Titles describe what each covers. I did not copy their wording, and I could not open every page from the sandbox where this chapter was written (VERIFY the links and the current details before relying on them).</p>
+<ul>
+  <li><strong>Martin Fowler, "TestPyramid" and Ham Vocke, "The Practical Test Pyramid"</strong> (martinfowler.com): the pyramid, its origin, and how to apply it in practice.</li>
+  <li><strong>Kent C. Dodds, "The Testing Trophy and Testing Classifications" and "Write tests. Not too many. Mostly integration"</strong> (kentcdodds.com): the case for the trophy and for testing like a user.</li>
+  <li><strong>Testing Library documentation, "Guiding Principles" and "About Queries"</strong> (testing-library.com): the priority of queries by role and the reasons.</li>
+  <li><strong>Playwright documentation, "Best Practices", "Auto-waiting", "Visual comparisons", "Trace Viewer"</strong> (playwright.dev): reliable end-to-end tests and debugging.</li>
+  <li><strong>MSW documentation</strong> (mswjs.io): network mocking, handlers and the "Best practices" notes.</li>
+  <li><strong>Vitest and Jest documentation</strong> (vitest.dev, jestjs.io): mocking, fake timers, snapshots and coverage.</li>
+  <li><strong>Storybook documentation, "Interaction testing" and "Visual tests"; Chromatic documentation</strong> (storybook.js.org, chromatic.com/docs).</li>
+  <li><strong>Pact documentation</strong> (docs.pact.io) and <strong>Ian Robinson, "Consumer-Driven Contracts: A Service Evolution Pattern"</strong> (martinfowler.com).</li>
+  <li><strong>Pete Hodgson, "Feature Toggles (aka Feature Flags)" and Danilo Sato, "CanaryRelease"</strong> (martinfowler.com): releasing safely.</li>
+  <li><strong>Google Testing Blog</strong> (testing.googleblog.com): articles on flaky tests, test sizes and test quality.</li>
+  <li><strong>Stryker Mutator documentation</strong> (stryker-mutator.io): mutation testing for JavaScript and TypeScript.</li>
+</ul>
+
+<h2 class="part">Editorial notes</h2>
+<div class="editorial">
+  <ul>
+    <li><strong>Structure:</strong> topics are numbered H2 (<a class="numref" href="#s7-why"></a> to <a class="numref" href="#s7-interview"></a>) and subtopics numbered H3. Every subtopic has at least one figure that the text refers to. Each topic ends with its own Most Asked Interview Questions block (32 questions, with follow-ups). The end of the chapter has common mistakes, a cheat sheet, a tool comparison table and 10 scenarios. Your outline was followed in order.</li>
+    <li><strong>Roadmap change:</strong> this chapter takes the number 7, so the planned chapters after it moved down one place: Rendering Patterns is 8, Application Architecture 9, Micro-Frontends 10, Internationalization 11, the RADIO framework 12 and the case studies 13.</li>
+    <li><strong>Diagrams:</strong> "reference and adapt from existing sources and credit them" was done as concept credit only. Every diagram was drawn again from scratch, and figures whose idea comes from Martin Fowler, Kent C. Dodds, the Testing Library, Playwright, Storybook, Chromatic or Pact documentation carry a credit line. No image was copied or embedded, because I could not check licenses from the sandbox. The Mermaid diagrams could not be rendered in the sandbox (no package access), so they were checked with a size estimator and not by eye. Sources are in <code>SOURCES.md</code>.</li>
+    <li><strong>What the examples can and cannot show:</strong> Jest, Vitest, React Testing Library, MSW, Cypress, Storybook and Pact cannot be installed in the sandbox. The unit-test examples therefore use Node's built-in <code>node:test</code>, whose <code>mock.fn</code>, <code>mock.method</code> and <code>mock.timers</code> work like those in Jest and Vitest. The browser examples ran in headless Chromium only, so engine differences (Safari, Firefox) are described and not measured. The simulations (parallel run time, flake probability) use fixed seeds and models and show the shape of the effect, not benchmarks.</li>
+    <li><strong>Honest findings:</strong> a test file with 100% line and branch coverage caught 1 of 10 deliberate bugs (10%), while the real suite with lower branch coverage (95.45%) caught 9 (90%). The one bug that both missed, <code>qty &lt; -1</code>, revealed a missing test case. A harmless class rename failed a markup snapshot and passed a behaviour test. A tolerance of zero flagged a colour change nobody can see at 4.08% of the pixels, and a real text change touched only 0.15%, so a percentage threshold alone is a poor rule. Mocking the API function missed a wrong URL that mocking the network found.</li>
+    <li><strong>Examples not fully run:</strong> <code>vitest.config.js</code>, <code>msw-handlers.js</code>, <code>playwright.config.js</code>, <code>checkout.spec.js</code>, <code>Button.stories.js</code> and <code>pact-consumer.test.js</code> were syntax-checked only. <code>checkout.cy.js</code> was checked with <code>node --check</code>. <code>Cart.test.jsx</code>, <code>cart.component.spec.ts</code> and <code>ci-tests.yml</code> were not parsed or run.</li>
+    <li><strong>Marked VERIFY:</strong> tool capabilities and pricing (Cypress, Chromatic, cloud device services), library API names and versions, action versions in the workflow, target numbers such as the ten-minute pipeline, the share of accessibility problems that automation finds, page titles of the articles by Fowler and others, and every external link.</li>
+    <li><strong>Trade-offs</strong> appear as tables inside the topics where the choice arises (for example the test mix by team size and the environments), so there is no separate Trade-offs part.</li>
+  </ul>
+</div>
