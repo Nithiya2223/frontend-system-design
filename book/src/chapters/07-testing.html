@@ -1,0 +1,410 @@
+<h1>Chapter 7: Testing</h1>
+
+<h2 class="part">Chapter at a glance</h2>
+
+<ol>
+  <li>Tests exist to give you <strong>confidence to change code and to release</strong>. Every test has a cost (to write, to run, to maintain), so a good strategy buys the most confidence for the least cost.</li>
+  <li>The classic <strong>pyramid</strong> says many fast unit tests and few slow end-to-end tests. The <strong>trophy</strong> says static analysis at the base and mostly integration tests in the middle, because they resemble real use. Both agree on the principle: <strong>the closer a test is to how users use the product, the more confidence it gives, and the slower and costlier it is</strong>.</li>
+  <li>Test <strong>behaviour, not implementation</strong>. Find elements by <strong>role and name</strong>, mock at the <strong>network boundary</strong>, wait for <strong>conditions, not time</strong>, and give every test its <strong>own data</strong>.</li>
+  <li>Coverage tells you what code ran, not what was checked. <strong>Mutation testing</strong> and review of assertions tell you whether tests would notice a bug.</li>
+  <li>In an interview, propose a strategy by <strong>risk</strong>: what must never break, which level catches it cheapest, how the pipeline runs it, how you handle flaky tests, and how you verify in production with flags and canaries.</li>
+</ol>
+
+<table>
+  <caption>Key terms</caption>
+  <thead><tr><th>Term</th><th>Meaning in one line</th></tr></thead>
+  <tbody>
+    <tr><td>Unit test</td><td>Tests one small piece of code (a function, a class) in isolation, with no real network or browser.</td></tr>
+    <tr><td>Integration test</td><td>Tests several pieces working together, such as a component with its children and a mocked API.</td></tr>
+    <tr><td>End-to-end (E2E) test</td><td>Drives the real app in a real browser through a whole user journey.</td></tr>
+    <tr><td>Mock, stub, spy, fake</td><td>Stand-ins for real dependencies. A spy records calls, a stub returns canned answers, a fake is a simple working version.</td></tr>
+    <tr><td>Flaky test</td><td>A test that sometimes passes and sometimes fails on the same code.</td></tr>
+    <tr><td>Snapshot test</td><td>Compares output (markup or an image) with a stored copy and fails on any difference.</td></tr>
+    <tr><td>Contract test</td><td>Checks that a consumer and a provider agree on the shape of an API.</td></tr>
+    <tr><td>Coverage</td><td>The share of code that ran during tests. It does not measure the quality of the checks.</td></tr>
+    <tr><td>Mutation testing</td><td>Breaks the code on purpose and checks whether the tests notice.</td></tr>
+  </tbody>
+</table>
+
+<aside class="callout key-idea">
+  <p>Every example in this chapter runs. The unit tests use Node's built-in test runner, whose <code>mock.fn</code> and <code>mock.timers</code> work like Jest and Vitest, so you can run them without installing anything. The browser examples drive headless Chromium on a local server. Accessibility testing is in Chapter 6 (<a class="secref" href="#s6-tools"></a>), performance testing in Chapter 3 (<a class="secref" href="#s3-monitoring"></a>) and monitoring in Chapter 5, and this chapter links to them.</p>
+</aside>
+
+<h2 class="part newpage">Core concepts</h2>
+
+<!-- ======================================================================= 7.1 -->
+<h2 id="s7-why">Why testing matters, and the shape of a test suite</h2>
+<p class="overview">This topic explains what tests are for in a frontend system, compares the testing pyramid with the testing trophy, shows the same feature tested at three levels against three kinds of bug, and says what to test and what to leave alone.</p>
+
+<h3 id="s7-purpose">What tests are for, and what they cost</h3>
+<p>
+  A test is a small program that checks that another program behaves as expected. The reason to have a suite is not to prove that the code is correct (testing cannot prove that) but to make <strong>change safe</strong>: when you refactor a component, upgrade a library or add a feature, the suite tells you within minutes whether something that used to work now fails. Without it, every change needs manual checking, so teams slow down and stop improving the code. Tests also <strong>document behaviour</strong> (a good test name states a rule) and <strong>speed up debugging</strong> (a failing test points near the cause). <a class="figref" href="#f7-benefits"></a> lists what a suite buys and what it costs.
+</p>
+<figure class="diagram" id="f7-benefits">
+  <table class="stack">
+    <thead><tr><th>What tests give</th><th>What they cost</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Confidence to refactor.</strong> A failing test shows a break at once</td><td><strong>Writing time.</strong> A good test takes thought, often as long as the code</td></tr>
+      <tr><td><strong>Confidence to release.</strong> Automated checks replace repeated manual testing</td><td><strong>Run time.</strong> Slow suites are run less often, and slow feedback is ignored</td></tr>
+      <tr><td><strong>Documentation.</strong> Test names state the rules</td><td><strong>Maintenance.</strong> Brittle tests fail on harmless changes and teach people to ignore failures</td></tr>
+      <tr><td><strong>Design pressure.</strong> Code that is hard to test is often too coupled</td><td><strong>False confidence.</strong> A green suite with weak checks hides bugs (see <a class="secref" href="#s7-coverage"></a>)</td></tr>
+      <tr><td><strong>Faster debugging.</strong> Failures are close to the cause</td><td><strong>Flakiness.</strong> Tests that fail at random cost trust and time</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What a test suite gives a frontend team, and what it costs</figcaption>
+</figure>
+<p>
+  Frontend code is harder to test than backend code for four reasons. It is <strong>visual</strong>, so correctness includes how it looks. It is <strong>event driven and asynchronous</strong>, so timing matters. It depends on <strong>many environments</strong> (browsers, devices, screen sizes). And it sits on <strong>other people's systems</strong>: APIs, third-party scripts, identity providers. A test strategy for the frontend is therefore a set of choices about which of these to control, which to fake and which to verify for real.
+</p>
+
+<h3 id="s7-shapes">The testing pyramid and the testing trophy</h3>
+<p>
+  The <strong>testing pyramid</strong> (from Mike Cohn, and described by Martin Fowler and, in "The Practical Test Pyramid", by Ham Vocke) arranges tests in layers: <strong>many unit tests</strong> at the base, <strong>fewer service or integration tests</strong> in the middle and <strong>a few end-to-end tests</strong> at the top. The reasoning is about cost: unit tests are fast, stable and precise, and end-to-end tests are slow, fragile and tell you only that "something is broken". The <strong>testing trophy</strong> (Kent C. Dodds, building on Guillermo Rauch's advice to write tests that are "mostly integration") changes the weights for modern frontends: <strong>static analysis</strong> (types and a linter) at the base, then a <strong>few unit tests</strong>, then <strong>mostly integration tests</strong>, and a <strong>few end-to-end tests</strong> on top. <a class="figref" href="#f7-shapes"></a> draws both.
+</p>
+<figure class="diagram" id="f7-shapes">
+  <svg class="fig" viewBox="0 0 600 300" role="img" aria-labelledby="f7-shapes-t">
+    <title id="f7-shapes-t">A pyramid with unit tests at the wide base and end-to-end tests at the narrow top, next to a trophy with a wide middle of integration tests</title>
+    <defs>
+      <pattern id="p7-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#000" stroke-width="1.4"/></pattern>
+    </defs>
+    <text x="150" y="20" font-size="14" font-weight="bold" text-anchor="middle">Pyramid</text>
+    <text x="450" y="20" font-size="14" font-weight="bold" text-anchor="middle">Trophy</text>
+    <!-- pyramid -->
+    <polygon points="150,36 190,100 110,100" fill="#000" stroke="#000"/>
+    <text x="150" y="92" font-size="11" fill="#fff" style="fill:#fff" text-anchor="middle">E2E</text>
+    <polygon points="110,104 190,104 235,176 65,176" fill="#888" stroke="#000"/>
+    <text x="150" y="146" font-size="12" text-anchor="middle">Integration</text>
+    <polygon points="65,180 235,180 280,260 20,260" fill="url(#p7-hatch)" stroke="#000"/>
+    <rect x="100" y="206" width="100" height="22" fill="#fff" stroke="#000"/>
+    <text x="150" y="222" font-size="12" text-anchor="middle">Unit</text>
+    <!-- trophy -->
+    <rect x="420" y="36" width="60" height="30" fill="#000" stroke="#000"/>
+    <text x="450" y="56" font-size="11" fill="#fff" style="fill:#fff" text-anchor="middle">E2E</text>
+    <rect x="360" y="70" width="180" height="76" fill="#888" stroke="#000"/>
+    <text x="450" y="114" font-size="13" font-weight="bold" text-anchor="middle">Integration</text>
+    <rect x="395" y="150" width="110" height="38" fill="url(#p7-hatch)" stroke="#000"/>
+    <rect x="415" y="158" width="70" height="22" fill="#fff" stroke="#000"/>
+    <text x="450" y="174" font-size="12" text-anchor="middle">Unit</text>
+    <rect x="370" y="192" width="160" height="34" fill="#ddd" stroke="#000"/>
+    <text x="450" y="214" font-size="12" text-anchor="middle">Static: types and lint</text>
+    <!-- legend -->
+    <text x="300" y="286" font-size="11" text-anchor="middle">Wider means more tests. Higher means slower, costlier and closer to real use.</text>
+  </svg>
+  <figcaption>The testing pyramid and the testing trophy: where each puts most of its tests</figcaption>
+  <p class="credit">Concept: the test pyramid as described by Martin Fowler ("TestPyramid", "The Practical Test Pyramid") and the testing trophy from Kent C. Dodds ("The Testing Trophy and Testing Classifications"). Redrawn from scratch, no image copied.</p>
+</figure>
+<figure class="diagram" id="f7-shapes-table">
+  <table class="stack">
+    <thead><tr><th></th><th>Pyramid</th><th>Trophy</th></tr></thead>
+    <tbody>
+      <tr><td>Biggest layer</td><td>Unit tests</td><td>Integration tests (a component with its children and a mocked network)</td></tr>
+      <tr><td>Argument</td><td>Fast, cheap, precise feedback. Slow tests are few</td><td>Confidence comes from tests that resemble real use. Unit tests of tiny pieces often just repeat the implementation</td></tr>
+      <tr><td>Base</td><td>Unit tests</td><td>Static analysis: TypeScript and a linter catch whole classes of bugs for free</td></tr>
+      <tr><td>Fits best</td><td>Logic-heavy code: calculations, parsers, state machines, utilities</td><td>UI-heavy code: components, forms, pages that mostly connect parts</td></tr>
+      <tr><td>Risk</td><td>Many mocked unit tests pass while the pieces do not work together</td><td>Integration tests are slower and need good mocking, and failures point to a larger area</td></tr>
+      <tr><td>A related idea</td><td colspan="2">The "honeycomb" (Spotify) for microservices puts most weight on integration tests between services, and agrees with the trophy that unit tests of isolated pieces are not the main source of confidence</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The pyramid and the trophy compared</figcaption>
+</figure>
+<p>
+  Do not treat either shape as a rule. They are two answers to one question: <em>where do my bugs come from, and which level finds them at the lowest cost?</em> A pricing library with complex rules deserves a pyramid of unit tests. A dashboard that mostly displays API data deserves a trophy. Most products need both, by area.
+</p>
+
+<h3 id="s7-levels">One feature, three levels, three kinds of bug</h3>
+<p>
+  The trade-off is easiest to see by testing the <em>same</em> feature at each level. The script uses a cart with a coupon: 10% off orders of 50 or more. It writes one test per level: a <strong>unit test</strong> of the pricing function, a <strong>component test</strong> that loads the UI in a browser and uses the coupon field and the Apply button as a user would, and an <strong>end-to-end test</strong> that adds a real HTTP server that computes the quote. Then it plants three bugs, one at a time: a <strong>logic bug</strong> (the discount boundary is wrong), a <strong>wiring bug</strong> (the button reads a mistyped element id) and an <strong>integration bug</strong> (the server answers with a different field name). <a class="figref" href="#f7-levels"></a> shows which test noticed which bug.
+</p>
+<figure class="diagram" id="f7-levels">
+  <table class="stack">
+    <thead><tr><th>Seeded bug</th><th>Unit test</th><th>Component test</th><th>End-to-end test</th></tr></thead>
+    <tbody>
+      <tr><td>None (correct code)</td><td>pass</td><td>pass</td><td>pass</td></tr>
+      <tr><td>Logic: discount boundary wrong</td><td><strong>FAIL</strong></td><td><strong>FAIL</strong></td><td><strong>FAIL</strong></td></tr>
+      <tr><td>Wiring: button reads a mistyped element id</td><td>pass</td><td><strong>FAIL</strong></td><td><strong>FAIL</strong></td></tr>
+      <tr><td>Integration: server uses another field name</td><td>pass</td><td>pass</td><td><strong>FAIL</strong></td></tr>
+      <tr><td>Median time per test</td><td>0.4 ms</td><td>about 99 ms</td><td>about 250 ms</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Which level of test catches which seeded bug, and what each level costs (measured, includes opening a fresh browser page)</figcaption>
+</figure>
+<p>
+  Three lessons follow. <strong>Each level catches a different class of bug.</strong> The logic bug failed all three tests, but the unit test pointed straight at the function. The wiring bug passed the unit test completely, because the pricing function was fine, and only a test that clicked the real button saw it. The integration bug passed both lower levels, since neither used the real server response. <strong>Higher levels catch more kinds of bug and cost more</strong>: here the component test was about 250 times slower than the unit test, and the end-to-end test about 600 times slower, in a simple case on a local machine. And <strong>no single level is enough</strong>: the cheapest place to catch the logic bug is the unit test, and the only place to catch the integration bug is the end-to-end test. A strategy is a choice of how many tests to spend at each level.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/test-levels.js"></code></pre>
+
+<h3 id="s7-what">What to test, and what not to test</h3>
+<p>
+  Test what would hurt if it broke, in proportion to that harm and to how likely it is to break. <a class="figref" href="#f7-what-to-test"></a> sorts typical frontend code into what deserves tests and what does not. A useful question for any proposed test: <em>if this test failed, would I want to know today?</em> If the answer is "not really", it is a maintenance cost with no matching benefit.
+</p>
+<figure class="diagram" id="f7-what-to-test">
+  <table class="stack">
+    <thead><tr><th>Test this</th><th>Why</th><th>Usually not worth a test</th></tr></thead>
+    <tbody>
+      <tr><td>Business rules: prices, discounts, permissions, validation, formatting of money and dates</td><td>Wrong results cost money or trust. Pure functions are cheap to test</td><td>Trivial getters and setters, constants, simple pass-through functions</td></tr>
+      <tr><td>Critical user journeys: sign-in, search, checkout, payment, sign-up</td><td>Their failure is a business emergency</td><td>Every possible click path in the product (cover the ones that matter)</td></tr>
+      <tr><td>Every state of a data screen: loading, empty, error, partial, success</td><td>The unhappy states are where bugs live and where tests are cheap with a mocked network</td><td>Exact pixel positions or class names of ordinary content</td></tr>
+      <tr><td>Interaction and accessibility behaviour: keyboard, focus, dialogs, forms and errors (Chapter 6)</td><td>Hard to see in review, important to users</td><td>Internals of a well-tested third-party library (trust it, test your use of it)</td></tr>
+      <tr><td>Integration points: API shapes, auth, feature flags, analytics events that others depend on</td><td>Breaks are silent and affect other teams</td><td>The framework itself: that React renders, that Angular binds</td></tr>
+      <tr><td>Bugs you have fixed: one regression test per bug</td><td>The cheapest tests, and they are about real mistakes</td><td>Implementation details: private methods, internal state, the number of renders</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What to test and what to leave alone in a frontend system</figcaption>
+</figure>
+<p>
+  A practical rule for new code: write the <strong>regression test first</strong> when you fix a bug (it fails, then passes), cover the <strong>risky logic</strong> with unit tests, cover each <strong>screen's states</strong> with integration tests, and keep a <strong>handful of end-to-end tests</strong> for the journeys the business could not survive losing. And when a test is slow, flaky and of little value, <strong>delete it</strong>. An unmaintained test suite costs more than the confidence it gives.
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Explain the testing pyramid and the testing trophy. Which would you choose?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> The pyramid puts many fast unit tests at the base, fewer integration tests in the middle and a few end-to-end tests on top, for speed and low cost. The trophy puts static analysis at the base and the most tests at the integration level, because those resemble real use.</p>
+<ul>
+  <li><strong>Pyramid reasoning:</strong> unit tests are fast, stable and precise. End-to-end tests are slow, fragile and imprecise, so keep them few.</li>
+  <li><strong>Trophy reasoning:</strong> in a UI, most bugs are in how parts connect: a handler, a prop, an API shape. Tiny isolated unit tests often just repeat the implementation, while a component test with a mocked network checks behaviour. Types and a linter remove whole classes of bugs for free.</li>
+  <li><strong>Common ground:</strong> the closer a test is to real use, the more confidence it gives, and the slower and costlier it is.</li>
+</ul>
+<p><strong>My choice.</strong> I choose by area. Unit tests for logic-heavy code such as pricing, parsing and state machines. Integration tests for screens and forms. A few end-to-end tests for money and sign-in journeys. Static analysis everywhere.</p>
+<p><strong>Evidence.</strong> In my test of one feature at three levels, the logic bug was caught by all three, the wiring bug only by the component and end-to-end tests, and the integration bug only by the end-to-end test.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is the "ice cream cone" anti-pattern? (Mostly manual and end-to-end tests with few unit tests: slow, flaky and costly.)</li>
+  <li>Where do type checks fit? (At the base of the trophy: they catch wrong calls and missing cases with no tests to write.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. What should and should you not test in a frontend application?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Test what would hurt if it broke: business rules, critical journeys, every state of a data screen, interaction and accessibility behaviour, integration points and fixed bugs. Do not test the framework, trivial code or implementation details.</p>
+<ul>
+  <li><strong>Business logic:</strong> prices, validation, permissions, formatting. Pure functions, cheap to test thoroughly, with boundary cases.</li>
+  <li><strong>Journeys:</strong> sign-in, search, checkout, payment, as a few end-to-end tests.</li>
+  <li><strong>Screen states:</strong> loading, empty, error, partial and success, using a mocked network.</li>
+  <li><strong>Behaviour:</strong> keyboard, focus, dialogs, form errors.</li>
+  <li><strong>Regressions:</strong> one test per fixed bug.</li>
+  <li><strong>Skip:</strong> that React renders, private methods, internal state, class names, the number of renders, and trivial getters.</li>
+</ul>
+<p><strong>The test of a test.</strong> If it fails, would I want to know today? And would it still pass after a harmless refactor? If it would not survive a refactor, it tests implementation, and costs more than it gives.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Should you test third-party components? (Test your use of them, not their internals.)</li>
+  <li>What about 100% coverage? (A poor goal. Coverage shows what ran, not what was checked.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. Why can a bug pass all your unit tests and still reach users?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Unit tests check pieces in isolation, often with dependencies replaced. Bugs that live in the connections between pieces, or between your code and the real world, pass them.</p>
+<ul>
+  <li><strong>Wiring:</strong> a handler attached to the wrong element, a prop that is not passed, a typo in an element id. The logic function is right, and the button does nothing.</li>
+  <li><strong>Integration:</strong> the client expects <code>total</code> and the server sends <code>total_amount</code>. Each side passes its own tests with its own assumptions.</li>
+  <li><strong>Over-mocking:</strong> a test that replaces the API function also replaces the URL, so a typo in the URL passes.</li>
+  <li><strong>Environment:</strong> a browser difference, a slow network, real timing, real data.</li>
+  <li><strong>Weak assertions:</strong> a test that runs the code and checks little gives high coverage and no protection.</li>
+</ul>
+<p><strong>How I close the gaps.</strong> Integration tests with a mocked network instead of mocked functions, contract tests between client and server, a few end-to-end tests of key journeys, and checking test quality with mutation testing. In my example, the wiring bug passed the unit test and was caught by a test that clicked the real button.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Is mocking bad? (No, but mock as little as possible and as far from your code as possible, at the network edge.)</li>
+  <li>How do you check that tests are strong? (Review assertions, and run mutation testing on critical code.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 7.2 -->
+<h2 id="s7-unit">Unit testing</h2>
+<p class="overview">Unit tests are the fastest and most precise level. This topic covers what a unit is, how to write tests with Jest or Vitest (and the built-in runner used here), how to test pure functions with table-driven cases, the vocabulary and layers of mocking, spies and fake timers, testing asynchronous races, and testing hooks and utilities.</p>
+
+<h3 id="s7-unit-basics">Anatomy of a unit test and the tools</h3>
+<p>
+  A <strong>unit</strong> is a piece of code with a clear input and output that you can run alone: a function, a class, a reducer, a small module. A good unit test follows <strong>arrange, act, assert</strong>: set up the input, call the code, check the result. It has a name that states a rule ("shipping is free for orders of 100 or more"), one reason to fail, and it does not depend on other tests, on the order they run in, on the network or on the real clock. The tools come in three kinds, and <a class="figref" href="#f7-runners"></a> compares the main ones: the <strong>runner</strong> finds and runs tests and reports results, the <strong>assertion library</strong> says what a pass is, and the <strong>mocking tools</strong> replace dependencies.
+</p>
+<figure class="diagram" id="f7-runners">
+  <table class="stack">
+    <thead><tr><th>Tool</th><th>What it is</th><th>Strengths</th><th>Watch out for</th></tr></thead>
+    <tbody>
+      <tr><td>Jest</td><td>The most widely used runner for JavaScript, with built-in mocks, snapshots and coverage</td><td>Large ecosystem, familiar, good defaults</td><td>Slower start, ESM and TypeScript need configuration, an older architecture</td></tr>
+      <tr><td>Vitest</td><td>A runner built on Vite with a Jest-compatible API</td><td>Fast, shares the Vite config, native ESM and TypeScript, watch mode</td><td>Younger, so some Jest plugins need replacing</td></tr>
+      <tr><td>Node test runner (<code>node:test</code>)</td><td>Built into Node, used in this chapter's examples</td><td>No install, <code>mock.fn</code>, fake timers, coverage</td><td>Fewer plugins and no DOM. Good for logic, not for components</td></tr>
+      <tr><td>Jasmine and Karma</td><td>The historical Angular pair (Karma is deprecated, VERIFY)</td><td>Long Angular history</td><td>Angular projects are moving to Jest or the browser-based runners (VERIFY)</td></tr>
+      <tr><td>Mocha with Chai</td><td>A flexible runner with a separate assertion library</td><td>Mature, flexible</td><td>You assemble the pieces yourself</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Common unit test runners compared (see the tool comparison at the end of the chapter)</figcaption>
+</figure>
+<p>
+  The first file under test is a small cart module: pure functions for line totals, coupon discounts, shipping and a summary. The test file covers the normal case, the rounding trap (0.1 times 3 is 0.30000000000000004 in floating point, so money is rounded to cents), invalid input, and a table of cases around the discount boundary. All ten tests passed. The boundary cases are the important ones: 49.99 gives no discount, 50 gives the discount and 200 gives the same rate, because bugs like <code>&gt;</code> instead of <code>&gt;=</code> live exactly at the boundary.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/cart.js"></code></pre>
+<pre><code class="language-javascript" data-src="07-testing/cart.test.js"></code></pre>
+<p>
+  Practical rules for readable unit tests. <strong>One behaviour per test</strong>, named as a sentence. <strong>Table-driven tests</strong> (<code>test.each</code> in Jest and Vitest, a loop here) for many inputs of one rule, so that adding a case is one line. <strong>Test the boundaries</strong>: zero, one, the limit, one below, one above, empty, null, the largest value. <strong>Test the error paths</strong>, not only the happy path. <strong>Avoid logic in tests</strong> (loops that compute the expected value are a second implementation). And keep tests <strong>fast</strong>: a unit suite should run in seconds so that people run it on every save.
+</p>
+
+<h3 id="s7-mocking">Mocking: stubs, spies, fakes and the layers</h3>
+<p>
+  A unit test often needs to cut a dependency, such as the network, the clock, a random number or another module. The words overlap in practice, but the distinctions help. A <strong>stub</strong> returns canned answers. A <strong>spy</strong> records how it was called, so you can assert on it. A <strong>mock</strong> is a stub or spy with expectations built in (often loosely used for all of them). A <strong>fake</strong> is a simple working replacement, such as an in-memory database. <a class="figref" href="#f7-mock-layers"></a> shows the places where you can cut between a component and the real server. The lower you cut, the more of your own code runs for real, and the more confidence you have.
+</p>
+<figure class="diagram" id="f7-mock-layers">
+  <pre class="mermaid">
+flowchart TB
+  C["Component"] -->|"calls"| A["API client function"]
+  A -->|"calls"| F["fetch"]
+  F -->|"HTTP request"| N["Network"]
+  N -->|"served by"| S["Real server"]
+  L1["Level 1: replace the API function"] -->|"cut here"| A
+  L2["Level 2: replace fetch"] -->|"cut here"| F
+  L3["Level 3: intercept the network (MSW, page.route)"] -->|"cut here"| N
+  L4["Level 4: no mock, real server"] -->|"cut here"| S
+  </pre>
+  <figcaption>Where to cut: the four layers at which a test can replace the real server</figcaption>
+  <p class="credit">Concept: the idea of mocking at the network boundary from the Mock Service Worker documentation and Kent C. Dodds's writing on mocking. Redrawn from scratch, no image copied.</p>
+</figure>
+<figure class="diagram" id="f7-mock-table">
+  <table class="stack">
+    <thead><tr><th>Cut point</th><th>What runs for real</th><th>Strength</th><th>Weakness</th></tr></thead>
+    <tbody>
+      <tr><td>1. Replace the API function (a module mock)</td><td>The component only</td><td>Simplest, fastest. Good for logic tests</td><td>Misses bugs in the URL, the request, the response parsing. Tests tied to the module structure</td></tr>
+      <tr><td>2. Replace <code>fetch</code></td><td>The component and the API client</td><td>Checks the request your code makes</td><td>You must build fake responses by hand. Easy to get the shape wrong</td></tr>
+      <tr><td>3. Intercept the network (MSW, <code>page.route</code>)</td><td>The component, the client, <code>fetch</code> and the parsing</td><td>The app code is unchanged. The same handlers serve tests, Storybook and development. Catches URL and header bugs</td><td>Needs set-up. Handlers can drift from the real API (use contract tests)</td></tr>
+      <tr><td>4. No mock: a real test server or staging</td><td>Everything but the browser</td><td>The most real</td><td>Slow, needs data and a running backend, flaky if shared</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The four mocking layers compared by what runs for real</figcaption>
+</figure>
+<p>
+  The test file shows the tools of the lower layers on small examples: a <strong>spy</strong> (<code>mock.fn</code>) recording calls and arguments, <strong>fake timers</strong> controlling a debounce, an <strong>injected fake API</strong> in a controller, and a <strong>mocked global <code>fetch</code></strong> that is restored after the test. A rule of thumb: <strong>mock what you do not own and cannot control</strong> (the network, the clock, randomness, third-party services), and use the real thing for what you do own. Always restore mocks automatically (<code>restoreMocks: true</code> in Vitest and Jest) so that one test cannot leak into the next.
+</p>
+
+<h3 id="s7-timers">Fake timers and testing asynchronous behaviour</h3>
+<p>
+  Time is the main source of slow and flaky unit tests. A debounce of 300 ms should not make the test wait 300 ms, and a test should never depend on how fast the machine is. <strong>Fake timers</strong> replace <code>setTimeout</code> and <code>Date</code> with a clock that the test controls: you <em>advance</em> it by an exact amount and check the effect. In the example, three calls to a debounced function were made, the clock was advanced by 299 ms and the function had not run, then by 1 ms and it had run exactly once with the last value. The whole test took microseconds, and it checks the boundary exactly, which a real-time test could never do reliably.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/debounce.js"></code></pre>
+<p>
+  <strong>Race conditions</strong> are the other hard async case, and they are common in search boxes, tabs and route changes. The controller below debounces typing, calls an API and ignores stale answers. The test starts two requests, lets the <em>newer</em> one answer first and the <em>older</em> one answer last, and checks that the screen shows the newer result. The trick is to give the fake API a promise that the <strong>test resolves</strong>, so that the test, not the machine, decides the order. Without the request-id check in the controller the final state would be the stale list, so the test would fail, which is exactly what it is for.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/search-controller.js"></code></pre>
+<pre><code class="language-javascript" data-src="07-testing/mocking.test.js"></code></pre>
+<p>
+  More async rules. <strong>Always return or await the promise</strong> from an async test, or it passes before the assertion runs. <strong>Test the failure path</strong> as seriously as the success path: in the example, a rejected request produced a loading state followed by an error state with the message. <strong>Do not use real sleeps.</strong> Wait for a condition, or control time. And <strong>restore real timers</strong> after each test.
+</p>
+
+<h3 id="s7-hooks">Testing hooks, services and utilities</h3>
+<p>
+  Logic that lives in framework constructs, such as a React custom hook, an Angular service or a store, can be tested without rendering a whole screen. In React, <code>renderHook</code> from Testing Library runs a hook inside a tiny test component and gives you its result, and <code>act</code> wraps updates so that state changes are flushed before you check. In Angular, a service is a class: create it with <code>TestBed.inject</code> (or just <code>new</code> it with fake dependencies) and call its methods. A framework-free design makes the work easier still: if the controller above is a plain function, a hook is a thin wrapper around it, and the heavy testing happens at the unit level without any framework.
+</p>
+<pre><code class="language-javascript">// A custom hook, tested with renderHook. Needs: npm install -D @testing-library/react vitest. Not run in the book sandbox (no npm).
+import { renderHook, act } from '@testing-library/react';
+import { useCounter } from './useCounter';
+
+test('increments and resets', () => {
+  const { result } = renderHook(() =&gt; useCounter({ start: 5 }));
+  expect(result.current.count).toBe(5);
+  act(() =&gt; result.current.increment());          // wrap state updates in act so React flushes them before we look
+  expect(result.current.count).toBe(6);
+  act(() =&gt; result.current.reset());
+  expect(result.current.count).toBe(5);
+});
+
+// Angular service, no component needed:
+//   TestBed.configureTestingModule({ providers: [CartService, { provide: PricingApi, useValue: fakeApi }] });
+//   const cart = TestBed.inject(CartService);</code></pre>
+<figure class="diagram" id="f7-unit-targets">
+  <table class="stack">
+    <thead><tr><th>Target</th><th>How to test it</th><th>Watch out for</th></tr></thead>
+    <tbody>
+      <tr><td>Pure function (formatting, pricing, parsing)</td><td>Call it with a table of inputs, including boundaries and errors</td><td>Floating point and time zones. Use fixed dates</td></tr>
+      <tr><td>Reducer or state machine</td><td>Feed a sequence of actions, assert the state after each</td><td>Test that unknown actions return the same state</td></tr>
+      <tr><td>Custom hook</td><td><code>renderHook</code> and <code>act</code></td><td>Hooks with effects need <code>waitFor</code> or fake timers</td></tr>
+      <tr><td>Angular service or store</td><td>Inject with fake dependencies, call methods, assert state or emitted values</td><td>Subscribe and unsubscribe in the test. Use marble tests for complex RxJS streams (VERIFY)</td></tr>
+      <tr><td>Utility that uses time or randomness</td><td>Fake the clock, seed or inject the random source</td><td>Never depend on the real clock or on <code>Math.random</code></td></tr>
+      <tr><td>Code that calls <code>fetch</code></td><td>Inject the client, or mock at the network layer</td><td>Restore global mocks after each test</td></tr>
+    </tbody>
+  </table>
+  <figcaption>What to unit test, how, and the usual trap for each target</figcaption>
+</figure>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. How do you write good unit tests? What makes a unit test good or bad?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A good unit test is small, fast, deterministic and independent, checks one behaviour, and fails for one reason. It follows arrange, act, assert, and survives a refactor that does not change behaviour.</p>
+<ul>
+  <li><strong>Naming:</strong> a sentence that states the rule, such as "shipping is free for orders of 100 or more".</li>
+  <li><strong>Cases:</strong> the happy path, the boundaries (zero, the limit, one below, one above), the error paths and empty input. Table-driven tests keep many inputs readable.</li>
+  <li><strong>Isolation:</strong> no real network, clock, randomness or shared state, and no dependence on test order.</li>
+  <li><strong>Assertions:</strong> they check results, not "it ran". A test that only asserts that something is defined is nearly worthless.</li>
+  <li><strong>Bad signs:</strong> logic inside the test, testing private methods, one test checking five things, mocks that mirror the implementation, tests that need a sleep.</li>
+</ul>
+<p><strong>Example.</strong> My cart tests cover 49.99, 50 and 200 for a 50-or-more discount, because boundary bugs hide there, and the rounding trap where 0.1 times 3 is 0.30000000000000004.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How many assertions per test? (One behaviour, which may need several assertions. Many unrelated assertions make failures unclear.)</li>
+  <li>How fast should a unit suite be? (Seconds, so that developers run it constantly.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Explain mocks, stubs, spies and fakes, and where you should cut a dependency.</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> A stub returns canned answers, a spy records calls, a mock bundles expectations, and a fake is a simple working replacement. I replace what I do not own, and cut as low as I can, ideally at the network.</p>
+<ul>
+  <li><strong>Stub:</strong> returns a fixed value so the code under test has input.</li>
+  <li><strong>Spy:</strong> wraps a function and records arguments and call counts, to assert on outgoing calls.</li>
+  <li><strong>Fake:</strong> a lightweight working version, such as an in-memory repository.</li>
+  <li><strong>Layers:</strong> replacing the API function is simplest but misses URL and parsing bugs. Replacing <code>fetch</code> checks the request. Intercepting the network (MSW, <code>page.route</code>) runs your whole client for real. A real server is the most real and the slowest.</li>
+</ul>
+<p><strong>Evidence.</strong> In my test, an app with a URL typo passed when I mocked the API function, because the test replaced the code that had the bug. A network-level mock failed the test, because the request never matched.</p>
+<p><strong>Rules.</strong> Mock the network, the clock and randomness, not your own modules. Restore mocks after every test. Do not assert on every call, only on what matters to the user or the contract.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is wrong with over-mocking? (Tests mirror the implementation, break on refactors and pass while the real pieces do not fit.)</li>
+  <li>How do you inject dependencies to make this easy? (Pass the API client as a parameter or through DI, so tests give a fake without patching modules.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How do you test debounced code, timers and race conditions?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Use fake timers to control the clock, and fake promises that the test resolves, so that the test decides the order of events.</p>
+<ul>
+  <li><strong>Debounce:</strong> enable fake timers, call three times, advance the clock by 299 ms and assert that nothing ran, advance 1 ms and assert exactly one call with the last arguments. No real waiting.</li>
+  <li><strong>Races:</strong> start two requests, resolve the newer one first and the older one last, then assert that the screen shows the newer result. The fake API returns a promise the test controls.</li>
+  <li><strong>The fix being tested:</strong> a request id, or an <code>AbortController</code>, so stale answers are ignored.</li>
+  <li><strong>Error paths:</strong> a rejected request gives loading then error, with the message.</li>
+</ul>
+<p><strong>Rules.</strong> Never use real sleeps, always await async work, and restore real timers. In my demo, without the id check the stale list would win and the test would fail, which proves the test checks the right thing.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What about <code>requestAnimationFrame</code> and animations? (Fake them too, or in browser tests wait for the result, not the animation.)</li>
+  <li>How do you test that a request was cancelled? (Check that the signal was aborted, or that a late answer does not change the state.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. How do you unit test a React hook or an Angular service?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Test the logic directly, without rendering a whole screen: <code>renderHook</code> with <code>act</code> for hooks, and <code>TestBed.inject</code> or plain construction with fake dependencies for Angular services.</p>
+<ul>
+  <li><strong>React hook:</strong> <code>renderHook</code> runs it in a tiny component. Wrap updates in <code>act</code>. Use <code>waitFor</code> or fake timers for effects.</li>
+  <li><strong>Angular service:</strong> provide fakes for its dependencies, inject it, call methods and assert state or emitted values. For HTTP use <code>HttpTestingController</code> and call <code>verify()</code> to catch unexpected requests.</li>
+  <li><strong>Stores and reducers:</strong> feed a sequence of actions and assert the state after each. Check that unknown actions return the same state.</li>
+  <li><strong>Design tip:</strong> keep logic in plain functions and classes, and make hooks and components thin wrappers. Then most testing needs no framework at all.</li>
+</ul>
+<p><strong>What not to do.</strong> Do not test that the framework calls your lifecycle method, and do not assert on private fields.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>Why wrap in act? (So that React flushes state updates and effects before you assert.)</li>
+  <li>How do you test an RxJS stream? (Subscribe and collect values with fake time, or use marble tests for complex timing.)</li>
+</ul>
+</div>
+</div>
