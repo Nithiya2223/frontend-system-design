@@ -1262,3 +1262,442 @@ flowchart TB
 </ul>
 </div>
 </div>
+
+<!-- ======================================================================= 7.7 -->
+<h2 id="s7-ci">Test strategy in CI/CD</h2>
+<p class="overview">Tests only protect you if they run automatically, quickly and in a way people trust. This topic shows why coverage numbers can mislead, with a measured example, and what mutation testing adds. It then gives the mix of tests that suits a team of each size, lays out a pipeline that runs fast checks before slow ones, compares test environments, and ends with testing in production: feature flags, canary releases and synthetic checks.</p>
+
+<h3 id="s7-coverage">Coverage metrics and their limits</h3>
+<p>
+  <strong>Code coverage</strong> is the share of code that ran while the tests ran. It comes in several kinds: <strong>line</strong> (was this line executed), <strong>branch</strong> (was each side of each <code>if</code> taken), <strong>function</strong> and <strong>statement</strong>. It is useful for one thing: <strong>finding code that no test touches</strong>. It says nothing about whether any test <em>checked</em> that code. A test with no assertions gives the same coverage as a careful one. The experiment below makes that visible with the cart module from the unit testing topic (about 25 lines of pricing logic). One test file, <code>weak.test.js</code>, calls every function and every branch, and checks only that the result has the right <em>type</em>. The real suite from the unit topic, <code>cart.test.js</code>, checks exact values.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/weak.test.js"></code></pre>
+<p>
+  Coverage said the weak file was perfect: <strong>100% of lines, branches and functions</strong> in <code>cart.js</code>, from one test. The real suite scored 100% of lines and 100% of functions but only 95.45% of branches, so by the numbers the weak file looks better. To see which suite protects the code, the second script does <strong>mutation testing</strong> by hand: it makes ten small changes to <code>cart.js</code> that look like real mistakes (a <code>&gt;=</code> turned into <code>&gt;</code>, a multiplication into an addition, a plus into a minus) and runs both suites against each broken copy. A change that makes a test fail is <strong>caught</strong> (killed), and one that no test notices has <strong>survived</strong>.
+</p>
+<pre><code class="language-javascript" data-src="07-testing/mutation-demo.js"></code></pre>
+<figure class="diagram" id="f7-coverage-results">
+  <table class="stack">
+    <thead><tr><th>Suite</th><th>Line coverage of cart.js</th><th>Branch coverage</th><th>Mutants caught (of 10)</th><th>Mutation score</th></tr></thead>
+    <tbody>
+      <tr><td>Weak: runs everything, checks types only</td><td>100%</td><td><strong>100%</strong></td><td>1</td><td><strong>10%</strong></td></tr>
+      <tr><td>Real: exact values and error messages</td><td>100%</td><td>95.45%</td><td>9</td><td><strong>90%</strong></td></tr>
+    </tbody>
+  </table>
+  <figcaption>Coverage against mutation score for two test suites of the same module (measured with Node's built-in coverage)</figcaption>
+</figure>
+<p>
+  The weak suite let nine of ten bugs through, including a change that made the discount 1% instead of 10%, and one that added the discount instead of subtracting it. A coverage gate at 100% would have approved it. The real suite caught nine. The survivor is instructive: changing <code>qty &lt; 0</code> to <code>qty &lt; -1</code> was not noticed by <em>either</em> suite, which means no test checks that a quantity of exactly <code>-1</code> is rejected, a missing case that the mutation score found and the coverage number could not. That is the practical use of mutation testing: <strong>each surviving mutant is a question about a missing test</strong>. Tools such as <strong>Stryker</strong> (JavaScript and TypeScript) automate it. It is slow, since it runs the tests many times, so run it on changed files or on a schedule, and not on every commit.
+</p>
+<figure class="diagram" id="f7-coverage-use">
+  <table class="stack">
+    <thead><tr><th>Use of coverage</th><th>Verdict</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Find untested files and branches</td><td>Good</td><td>The report shows what no test reached, which is where to look first</td></tr>
+      <tr><td>A floor in CI (for example 80% lines)</td><td>Acceptable</td><td>It stops the number from falling. A <em>low</em> floor is a guard, and not a goal</td></tr>
+      <tr><td>Coverage of new code in a pull request ("patch coverage")</td><td>Better than a global number</td><td>It targets the change, and it does not reward old code</td></tr>
+      <tr><td>A target of 100%</td><td>Harmful</td><td>People write assertion-free tests to reach it (Goodhart's law: a measure used as a target stops being a good measure)</td></tr>
+      <tr><td>Comparing teams by coverage</td><td>Harmful</td><td>It rewards the wrong behaviour</td></tr>
+      <tr><td>Quality of the checks</td><td>Not measured</td><td>Use mutation testing, review of assertions, and escaped-bug analysis</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Coverage: what it is good for, and what it is not</figcaption>
+</figure>
+<p>
+  Better signals of test quality are <strong>escaped defects</strong> (bugs found in production that tests should have caught, and a test added for each), <strong>mutation score</strong> on critical modules, <strong>test run time and flake rate</strong>, and <strong>how easily the team changes code without fear</strong>. Say in an interview: "Coverage is a flashlight, not a score."
+</p>
+
+<h3 id="s7-by-team">The mix of tests by team size and product stage</h3>
+<p>
+  There is no single right shape. The best mix depends on the <strong>risk</strong> (what a failure costs), the <strong>rate of change</strong>, the <strong>number of teams</strong> and the <strong>budget for maintenance</strong>. <a class="figref" href="#f7-by-team"></a> gives starting points that I would defend and adjust. They are judgement, and not measurements.
+</p>
+<figure class="diagram" id="f7-by-team">
+  <table class="stack wide">
+    <thead><tr><th>Situation</th><th>Focus</th><th>Static checks</th><th>Unit and component</th><th>End-to-end</th><th>Also</th></tr></thead>
+    <tbody>
+      <tr><td>Startup, 1 to 3 developers, finding the product</td><td>Speed of change</td><td>TypeScript and lint from day one</td><td>Tests for pricing, validation and other logic. A few component tests</td><td>2 to 5 tests for sign-up, core journey, payment</td><td>Error monitoring and fast rollback matter more than a big suite</td></tr>
+      <tr><td>Growing product, 4 to 15 developers, one team</td><td>Safe, frequent releases</td><td>Strict types, lint, formatting in CI</td><td>Component tests with a mocked network are the main layer</td><td>10 to 30 critical journeys, sharded, with retries and traces</td><td>Preview environments, Storybook, accessibility checks</td></tr>
+      <tr><td>Several teams, shared design system and APIs</td><td>Stop teams breaking each other</td><td>Shared lint and type configurations</td><td>Strong component tests per team</td><td>A smoke suite owned by a platform team, journeys owned by each team</td><td>Contract tests between teams, visual tests for shared components, flaky test dashboard</td></tr>
+      <tr><td>High risk (payments, health, banking)</td><td>Correctness, audit, compliance</td><td>Strict rules, security scanning</td><td>Thorough, with mutation testing on critical modules</td><td>More journeys, on several browsers</td><td>Manual exploratory and accessibility audits, staged rollouts, audit logs of test runs</td></tr>
+      <tr><td>Content site with a few interactive parts</td><td>Rendering and performance</td><td>Lint, link checks</td><td>Few</td><td>A handful of page checks</td><td>Visual tests, Lighthouse budgets, accessibility checks</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Where to put the effort, by team size and product type (starting points to adjust, VERIFY against your own risks)</figcaption>
+</figure>
+<p>
+  Two principles hold in every row. <strong>Start with the cheapest checks that catch the most</strong> (types, lint, tests of logic), and <strong>add a more expensive level only when you can name a failure that the cheaper levels missed</strong>. And <strong>ownership</strong> matters more as teams grow: a shared end-to-end suite that nobody owns decays into a flaky wall that blocks everyone.
+</p>
+
+<h3 id="s7-pipeline">A test pipeline: fast checks first</h3>
+<p>
+  A <strong>pipeline</strong> is the automatic sequence that runs on every change. The rule of ordering is <strong>cheapest and fastest first</strong>, so most failures are reported in a minute or two and expensive machines are not wasted on code that does not compile (<a class="figref" href="#f7-pipeline-flow"></a>). Slow checks that do not depend on each other run in parallel. After the merge, a canary release and monitoring take over from the tests (<a class="secref" href="#s7-prod"></a>).
+</p>
+<figure class="diagram" id="f7-pipeline-flow">
+  <pre class="mermaid">
+flowchart TB
+  A["Pull request"] -->|"push"| B["Lint and types"]
+  B -->|"pass"| C["Unit and component tests"]
+  C -->|"pass"| D["Build and preview deploy"]
+  D -->|"in parallel"| E["End-to-end shards"]
+  D -->|"in parallel"| F["Visual and accessibility"]
+  E -->|"all green"| G{"Merge allowed?"}
+  F -->|"approved"| G
+  G -->|"yes"| H["Canary release"]
+  H -->|"metrics healthy"| I["Full rollout"]
+  H -->|"metrics worse"| J["Roll back"]
+  </pre>
+  <figcaption>A test and release pipeline: fast checks first, slow checks in parallel, then a canary</figcaption>
+  <p class="credit">Concept: continuous delivery pipelines as described in Jez Humble and David Farley, "Continuous Delivery", and in Martin Fowler's writing on deployment pipelines. Redrawn from scratch, no image copied.</p>
+</figure>
+<p>
+  The workflow file below is one way to express this on GitHub Actions: a <code>fast</code> job with lint, types and the unit and component tests, an <code>e2e</code> job that <em>needs</em> it and runs in four shards on four machines, saves traces when a shard fails, and a visual job. The Vitest configuration after it shows the settings that belong with it: a simulated browser, a setup file for the matchers and the mock server, <code>restoreMocks</code> so tests cannot leak into each other, and a coverage <em>floor</em>. Neither file was run here (no package access), so versions and flags are marked for verification.
+</p>
+<pre><code class="language-yaml" data-src="07-testing/ci-tests.yml"></code></pre>
+<pre><code class="language-javascript" data-src="07-testing/vitest.config.js"></code></pre>
+<figure class="diagram" id="f7-pipeline-rules">
+  <table class="stack">
+    <thead><tr><th>Rule</th><th>Reason</th></tr></thead>
+    <tbody>
+      <tr><td>Fast checks first, and fail early</td><td>Developers get feedback in minutes, and slow machines are not spent on broken code</td></tr>
+      <tr><td>Keep the pull request pipeline under about 10 minutes (a common target, VERIFY for your team)</td><td>Past that, people batch changes and switch tasks, and feedback loses its value</td></tr>
+      <tr><td>Run independent jobs in parallel, and shard long ones</td><td>Run time becomes the slowest job, and not the sum</td></tr>
+      <tr><td>Cache dependencies and build output</td><td>Install and build time is often the largest part of a fast job</td></tr>
+      <tr><td>Run only what a change affects (affected-project or changed-file tests) in a large repository</td><td>Keeps the cost of the pipeline from growing with the repository</td></tr>
+      <tr><td>Keep traces, screenshots and videos for failures</td><td>A failure in CI that cannot be seen cannot be fixed, and it gets re-run</td></tr>
+      <tr><td>Block merges on a green pipeline, and track flaky tests with an owner</td><td>A suite that people can bypass or ignore stops protecting</td></tr>
+      <tr><td>Run long checks (full browser matrix, mutation tests, load tests) on a schedule or before release</td><td>They are valuable but too slow for each pull request</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Rules for a test pipeline that people trust</figcaption>
+</figure>
+
+<h3 id="s7-environments">Test environments</h3>
+<p>
+  Where a test runs changes what it can prove. A test on a laptop with mocks is fast and not realistic, and a test on production is realistic and risky. Most teams use several environments (<a class="figref" href="#f7-environments"></a>) and choose for each kind of test the cheapest one that is realistic enough.
+</p>
+<figure class="diagram" id="f7-environments">
+  <table class="stack wide">
+    <thead><tr><th>Environment</th><th>What it is</th><th>Data</th><th>Good for</th><th>Watch out for</th></tr></thead>
+    <tbody>
+      <tr><td>Local and unit-test runner</td><td>The developer machine or a CI container, with mocks</td><td>Fixtures</td><td>Unit, component, contract (consumer side)</td><td>Mocks that drift from the real API</td></tr>
+      <tr><td>Ephemeral preview</td><td>A temporary deployment for each pull request, often with a mocked or test backend</td><td>Seeded and disposable</td><td>End-to-end, visual and accessibility tests, and review by designers and product</td><td>Cost and start-up time. Third parties must be stubbed</td></tr>
+      <tr><td>Shared staging</td><td>A long-lived copy of the system</td><td>Synthetic, resettable</td><td>Integration across teams, load tests, release rehearsal</td><td>Drift from production, and shared state that causes flaky tests. Needs an owner</td></tr>
+      <tr><td>Production-like</td><td>Same configuration and scale as production, no real customers</td><td>Anonymised or synthetic</td><td>Performance and failover tests</td><td>Cost. Never copy personal data without protection (Chapter 2)</td></tr>
+      <tr><td>Production</td><td>The real system</td><td>Real</td><td>Canaries, synthetic checks, monitoring, flags</td><td>Real users and real data are at risk. Use safe, reversible, observable tests only</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Test environments compared</figcaption>
+</figure>
+<p>
+  Good practice: <strong>make environments disposable and identical in configuration</strong> (infrastructure as code), <strong>keep test data synthetic and seeded</strong>, <strong>stub third parties</strong> except in a small number of tests for the real integration, and keep <strong>secrets</strong> for tests out of the repository and out of logs (Chapter 2). A flaky shared staging is a common cause of "flaky tests", and the cure is isolation, not retries.
+</p>
+
+<h3 id="s7-prod">Testing in production: feature flags, canaries and synthetic checks</h3>
+<p>
+  No test environment is the same as production, so the last tests run there, in ways that limit harm. The aim is not to skip testing before release but to <strong>reduce the blast radius</strong> of what testing missed and to <strong>find out fast</strong>. <a class="figref" href="#f7-prod-techniques"></a> lists the main techniques.
+</p>
+<figure class="diagram" id="f7-prod-techniques">
+  <table class="stack">
+    <thead><tr><th>Technique</th><th>How it works</th><th>Use it for</th><th>Needs</th></tr></thead>
+    <tbody>
+      <tr><td>Feature flags</td><td>New code ships turned off, and a switch enables it for staff, then a percentage, then everyone</td><td>Separating deploy from release, quick kill switch, gradual rollout</td><td>A flag service, clean-up of old flags, tests for both states</td></tr>
+      <tr><td>Canary release</td><td>The new version serves a small share (1 to 5 percent) of traffic while metrics are compared with the old version</td><td>Finding problems that only appear at real scale and with real data</td><td>Traffic splitting, metrics by version, automatic rollback rules</td></tr>
+      <tr><td>Blue-green deployment</td><td>Two full environments, and traffic is switched from the old to the new at once</td><td>Instant rollback of a whole release</td><td>Double the infrastructure, and database changes that work with both versions</td></tr>
+      <tr><td>Dark launch or shadow traffic</td><td>The new path receives real requests, and its results are not shown to users</td><td>Checking a new backend or algorithm with real load</td><td>Side effects disabled, and cost</td></tr>
+      <tr><td>Synthetic monitoring</td><td>A script runs key journeys in production every few minutes</td><td>Detecting outages and slow paths before users do</td><td>A test account, and care not to create real orders</td></tr>
+      <tr><td>A/B experiments</td><td>Users are randomly given variants, and a metric decides</td><td>Learning which design works, with a safety check on errors and speed</td><td>Sample size, a clear metric, a flag system</td></tr>
+      <tr><td>Real user monitoring and error tracking</td><td>Telemetry from real browsers (Chapter 5)</td><td>Catching what tests cannot, by release, browser and country</td><td>Alerts on regressions, and source maps</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Testing and verification in production: techniques and what they need</figcaption>
+  <p class="credit">Concept: feature toggles as described by Pete Hodgson on martinfowler.com ("Feature Toggles"), and canary releases (Danilo Sato, martinfowler.com, "CanaryRelease"). Rewritten as a new table, nothing copied. VERIFY the page titles.</p>
+</figure>
+<p>
+  A <strong>feature flag</strong> is the most useful tool for a frontend team, because the client can switch behaviour without a new deploy. A rollout looks like this: merge the code with the flag off, test it in production with an internal-only flag, enable it for 1% of users, watch the error rate and the Web Vitals for that group, widen in steps, and remove the flag when it reaches everyone. The tests must cover <strong>both states of the flag</strong>, and flags need an owner and an expiry date, or they accumulate and each one doubles the states to reason about. A <strong>canary</strong> works the same way at the level of the whole version: a small share of users get the new bundle, and an automatic comparison of error rate, latency and vitals decides whether to continue or roll back. What to watch and how to react are in Chapter 5 (<a class="secref" href="#s5-alerting"></a> for alerting and <a class="secref" href="#s5-mitigate"></a> for mitigation). Frontend-specific notes: a cached old bundle can run next to a new API (so deploy backward-compatible APIs first), users keep tabs open for days (so version the client and prompt to reload), and a service worker can serve an old version (see Chapter 3).
+</p>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. Is high code coverage a good measure of test quality?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> No. Coverage shows which code ran, and not whether any test checked the result. It is good for finding untested code and poor as a target, because a test with no assertions gives the same number as a careful one.</p>
+<ul>
+  <li><strong>What it measures:</strong> line, branch and function execution during the test run.</li>
+  <li><strong>Evidence:</strong> in my experiment a test file that called every function and checked only types reached 100% line and branch coverage, and a mutation test showed it caught 1 of 10 deliberate bugs (10%). The real suite had lower branch coverage (95.45%) and caught 9 of 10 (90%).</li>
+  <li><strong>Better uses:</strong> look at the report for untested files, set a modest floor in CI to stop decline, and check coverage of the code changed in a pull request.</li>
+  <li><strong>Better measures of quality:</strong> mutation score on critical modules, escaped defects (and a test for each), flake rate and run time, and confidence in refactoring.</li>
+  <li><strong>The danger:</strong> a 100% target leads people to write assertion-free tests, and a number used as a target stops measuring what you wanted.</li>
+</ul>
+<p><strong>How I would say it.</strong> Coverage is a flashlight, not a score: it shows where it is dark, and it does not tell me whether anything is safe.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is mutation testing, and what does it cost? (It changes the code in small ways and checks that tests fail. It is slow, so run it on critical or changed code, with a tool such as Stryker.)</li>
+  <li>What coverage number would you set? (A floor around what the team has, on new code, rising slowly, and never a target of 100%.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. How would you design a CI pipeline for a frontend app so that it is fast and reliable?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> Run the cheapest checks first and in parallel where possible, shard the slow end-to-end tests, cache dependencies, keep traces of failures, block merges on a green result, and follow the merge with a canary release and monitoring.</p>
+<ul>
+  <li><strong>Stage 1, minutes:</strong> formatting, lint and type checking, then unit and component tests with coverage on changed code.</li>
+  <li><strong>Stage 2:</strong> build, and deploy a preview environment for the pull request.</li>
+  <li><strong>Stage 3, in parallel:</strong> end-to-end tests of the critical journeys, split across machines, plus visual and accessibility checks and a bundle and Lighthouse budget.</li>
+  <li><strong>After merge:</strong> deploy behind a flag or as a canary, watch error rate and vitals, then roll out or roll back.</li>
+  <li><strong>Speed:</strong> aim for about ten minutes for the pull request pipeline, cache installs and build output, and run only what a change affects in a large repository.</li>
+  <li><strong>Reliability:</strong> traces and screenshots on failure, one retry in CI at most with a flaky-test report, isolated data, and an owner for the suite.</li>
+</ul>
+<p><strong>Scheduled work.</strong> The full browser matrix, mutation testing, load tests and dependency audits run nightly or before a release, because they are too slow for each change.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>The pipeline takes 40 minutes. What do you do? (Measure per job, parallelise and shard, cache, move low-value end-to-end tests down, and run slow checks on a schedule.)</li>
+  <li>Should developers be able to merge on red? (No, except through a visible, audited process for a real emergency.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. How does the test mix change with team size and product stage?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I start with the cheapest checks that catch the most, and add an expensive level only when I can name a failure that the cheaper ones missed. A small team needs types, logic tests and a few critical journeys, and a larger one adds contracts, visual tests and owned suites.</p>
+<ul>
+  <li><strong>1 to 3 developers:</strong> TypeScript and lint, tests for logic, two to five end-to-end tests for sign-up, the core journey and payment, plus error monitoring and fast rollback.</li>
+  <li><strong>One team of 4 to 15:</strong> component tests with a mocked network as the main layer, 10 to 30 sharded journeys, preview environments, Storybook and accessibility checks.</li>
+  <li><strong>Several teams:</strong> contract tests between teams, visual tests for shared components, a smoke suite owned by a platform team and journeys owned by each team, and a flaky test dashboard.</li>
+  <li><strong>High risk:</strong> more levels, mutation testing on critical code, several browsers, audits and staged rollouts.</li>
+</ul>
+<p><strong>What changes as teams grow.</strong> Ownership. An end-to-end suite that nobody owns becomes slow and flaky and blocks everyone, so each test needs an owner and a policy on quarantine and deletion.</p>
+<p><strong>The principle.</strong> Pick by risk and cost of change: what would hurt most if it broke, and what is the cheapest level that finds that break. The pyramid and the trophy are starting shapes, not rules.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>When do you add contract tests? (When different teams deploy separately and the frontend relies on mocks.)</li>
+  <li>How do you avoid over-testing? (Delete tests that nobody trusts or that duplicate cheaper ones, and track what each level caught.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. What does "testing in production" mean, and how do feature flags and canaries make it safe?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> It means verifying a change with real traffic after release, in ways that limit harm. Feature flags separate deploying code from enabling it, and a canary exposes a small share of users first with metrics compared against the old version and an automatic rollback.</p>
+<ul>
+  <li><strong>Why:</strong> no test environment has real data, scale, devices and network conditions, so some problems only show in production.</li>
+  <li><strong>Flags:</strong> ship the code off, enable it for staff, then 1%, 10% and everyone. Kill it in seconds if the error rate rises. Test both states, and delete the flag when done.</li>
+  <li><strong>Canary:</strong> the new bundle goes to a small share of users, and error rate, latency and Web Vitals are compared with the old version. Roll back if worse.</li>
+  <li><strong>Supporting tools:</strong> synthetic checks of key journeys, real user monitoring by release and browser, alerts tied to the rollout, and dark launches for new backends.</li>
+  <li><strong>Frontend specifics:</strong> old bundles live in caches and open tabs, so keep APIs backward compatible and prompt to reload.</li>
+</ul>
+<p><strong>It does not replace pre-release testing.</strong> A canary limits damage, and it still exposes real users to the problem, so only reversible, observable changes are tested this way, and checkout and similar flows get more testing first.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What are the risks of flags? (Old flags pile up, combinations multiply, and a flag service outage can break the app, so define defaults.)</li>
+  <li>How do you pick the canary metrics? (Error rate, key business events, latency and Web Vitals, split by version, with thresholds agreed before the release.)</li>
+</ul>
+</div>
+</div>
+
+<!-- ======================================================================= 7.8 -->
+<h2 id="s7-interview">Testing in the system design interview</h2>
+<p class="overview">In a frontend system design interview, testing is a short, structured part of the answer that shows you think about risk, cost and release. This topic gives a method for proposing a test strategy for any frontend system, shows how to adapt it to common prompts, works through a checkout example from risks to pipeline, and ends with a one-page checklist.</p>
+
+<h3 id="s7-add">How to propose a test strategy for any system</h3>
+<p>
+  Interviewers do not want a list of tools. They want to hear <strong>how you decide</strong>: what could go wrong, what it would cost, which cheapest test would catch it, and how the tests fit in the release. A reliable order is: <strong>1. risks</strong>, <strong>2. levels</strong>, <strong>3. what you will not test</strong>, <strong>4. pipeline</strong>, <strong>5. reliability of the tests</strong>, <strong>6. production</strong>. <a class="figref" href="#f7-add"></a> gives a one-minute and a five-minute version of each step.
+</p>
+<figure class="diagram" id="f7-add">
+  <table class="stack">
+    <thead><tr><th>Step</th><th>One-minute version</th><th>Five-minute version adds</th></tr></thead>
+    <tbody>
+      <tr><td>1. Risks</td><td>"I start with what must never break: money, data loss, sign-in, and the core journey"</td><td>A ranked list with likelihood and cost, and the user groups, devices and regions that matter</td></tr>
+      <tr><td>2. Levels</td><td>"Types and lint, many unit tests of logic, component tests with a mocked network for most of the UI, a few end-to-end tests for critical journeys"</td><td>Which level catches which risk (see the table in the worked example), and contract tests if teams are separate</td></tr>
+      <tr><td>3. What I skip</td><td>"I will not test the framework, styling details or third-party code, and I avoid duplicating checks at several levels"</td><td>The reasons, and where cheaper alternatives exist (types, monitoring)</td></tr>
+      <tr><td>4. Pipeline</td><td>"Fast checks on every pull request, end-to-end sharded on a preview deployment, merge blocked on red"</td><td>Time budgets, caching, parallel jobs, scheduled slow checks, and ownership</td></tr>
+      <tr><td>5. Reliability</td><td>"Wait for conditions and not time, isolate data, stub third parties, and track and fix flaky tests"</td><td>Quarantine policy, traces, one retry at most, and a flake dashboard</td></tr>
+      <tr><td>6. Production</td><td>"Feature flags, a canary with automatic rollback, and monitoring of errors and vitals"</td><td>Synthetic journeys, RUM per release, alert thresholds, and the learning loop: each escaped bug gets a test</td></tr>
+      <tr><td>Cross-cutting</td><td>"Accessibility and performance checks in CI"</td><td>Axe at several levels, bundle and Lighthouse budgets, and visual tests for the design system</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A method for proposing a test strategy, at two lengths</figcaption>
+</figure>
+<p>
+  Make it specific to the system, because a specific example in each answer shows experience (<a class="figref" href="#f7-adapt"></a>).
+</p>
+<figure class="diagram" id="f7-adapt">
+  <table class="stack">
+    <thead><tr><th>System in the prompt</th><th>Highest risks</th><th>Test emphasis</th></tr></thead>
+    <tbody>
+      <tr><td>News feed or infinite list</td><td>Duplicate or missing items, scroll position lost, slow rendering, memory growth</td><td>Unit tests of the pagination and merge logic, component tests with a mocked API for loading, empty and error states, a performance budget, a few end-to-end scroll tests, and an accessibility alternative to infinite scroll</td></tr>
+      <tr><td>Chat or collaborative editor</td><td>Message order, lost messages on reconnect, conflicts, notifications</td><td>Unit tests of the ordering and merge logic (with a fake clock and a fake socket), component tests of states, end-to-end tests with two browser contexts, and tests of offline and reconnect with network control</td></tr>
+      <tr><td>Dashboard with charts</td><td>Wrong numbers, slow rendering of big data, unreadable charts</td><td>Unit tests of data transformation, visual tests of charts with fixed data, performance tests with large data, and a data table alternative checked for accessibility</td></tr>
+      <tr><td>Design system or component library</td><td>A change that breaks many consumers, accessibility defects</td><td>Stories per state, visual snapshots, axe on stories, interaction tests, and consumer tests against a release candidate</td></tr>
+      <tr><td>Checkout or payment flow</td><td>Charging wrongly, lost orders, blocked users</td><td>Worked example below</td></tr>
+      <tr><td>Micro-frontends</td><td>Version drift between teams, shared state, a slow shell</td><td>Contract tests for the interfaces between pieces, a platform-owned smoke suite, and each team owning its own tests</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Adapting the test strategy to common prompts</figcaption>
+</figure>
+
+<h3 id="s7-worked">Worked example: the test plan for a checkout</h3>
+<p>
+  <strong>Prompt.</strong> "You own the checkout of an online shop: cart, address, payment, confirmation. Describe how you would test it and release changes safely." The numbers below are examples to show the reasoning, and your own data would replace them.
+</p>
+<p>
+  <strong>Step 1, risks.</strong> Rank by cost and likelihood (<a class="figref" href="#f7-worked-risks"></a>). The key point is that each risk is assigned to the <em>cheapest level that can catch it</em>, which is what the strategy rests on.
+</p>
+<figure class="diagram" id="f7-worked-risks">
+  <table class="stack wide">
+    <thead><tr><th>Risk</th><th>Cost if it happens</th><th>Cheapest level that catches it</th><th>Example test</th></tr></thead>
+    <tbody>
+      <tr><td>Wrong total (discount, tax, rounding, shipping)</td><td>Money lost or customers overcharged</td><td>Unit tests (pure functions), with property-based tests for rounding</td><td>The cart tests in this chapter: exact totals, thresholds at 49.99, 50 and 100</td></tr>
+      <tr><td>Form validation lets bad data in or blocks good data</td><td>Failed orders and support tickets</td><td>Component tests</td><td>Fill the address by label, submit, expect the error message by role</td></tr>
+      <tr><td>Screen shows the wrong state (loading, empty, error, payment declined)</td><td>Confused users who abandon</td><td>Component tests with a mocked network</td><td>Handlers that return 500, 402 and a slow response, with assertions on what is shown</td></tr>
+      <tr><td>Frontend and API disagree on a field</td><td>Broken checkout after a backend release</td><td>Contract tests</td><td>The order contract verified in the backend pipeline</td></tr>
+      <tr><td>The pieces do not work together (cart to payment to confirmation)</td><td>The entire journey is broken</td><td>End-to-end test</td><td>One journey, with the payment provider stubbed and the order created through the API</td></tr>
+      <tr><td>Payment provider integration changes</td><td>Orders cannot be paid</td><td>A small set of real integration tests in staging, plus synthetic monitoring</td><td>A test card against the provider's sandbox, on a schedule</td></tr>
+      <tr><td>Keyboard or screen reader users cannot pay</td><td>Excluded users and legal risk</td><td>Axe in component tests, keyboard path in end-to-end, a manual pass before release</td><td>Tab through the form, error summary receives focus</td></tr>
+      <tr><td>Slow page loses sales</td><td>Conversion drops</td><td>Budgets in CI, then RUM</td><td>Lighthouse CI on the checkout route, alert on INP</td></tr>
+      <tr><td>Browser-specific bug (Safari autofill, mobile keyboard)</td><td>A segment cannot pay</td><td>End-to-end on three engines, emulated mobile, error monitoring by browser</td><td>The critical journey in Chromium, Firefox and WebKit</td></tr>
+    </tbody>
+  </table>
+  <figcaption>Risks of a checkout and the cheapest level that catches each</figcaption>
+</figure>
+<p>
+  <strong>Step 2, the plan by level</strong> (<a class="figref" href="#f7-worked-plan"></a>). It is shaped like a trophy: static checks at the base, most tests in the middle, and a thin top.
+</p>
+<figure class="diagram" id="f7-worked-plan">
+  <table class="stack">
+    <thead><tr><th>Level</th><th>Scope</th><th>Rough size</th><th>Runs</th></tr></thead>
+    <tbody>
+      <tr><td>Static</td><td>TypeScript strict, lint, accessibility lint, schema-generated API types</td><td>Whole code base</td><td>Editor, pre-commit, every pull request</td></tr>
+      <tr><td>Unit</td><td>Pricing, discount, tax, validation and formatting functions, and the checkout state machine</td><td>Hundreds, run in seconds</td><td>Every pull request</td></tr>
+      <tr><td>Component and integration</td><td>Each step of the form, summary, error and payment states, with MSW handlers and accessibility checks</td><td>Dozens to low hundreds, run in under a minute or two</td><td>Every pull request</td></tr>
+      <tr><td>Contract</td><td>Orders, cart, payment-intent and address APIs</td><td>A handful of interactions per endpoint</td><td>Frontend publishes, backend verifies in its pipeline</td></tr>
+      <tr><td>End-to-end</td><td>Guest checkout, signed-in checkout with a saved card, declined payment, a discount code, mobile layout</td><td>5 to 10 journeys, sharded</td><td>Pull request on a preview, and nightly on three engines</td></tr>
+      <tr><td>Visual</td><td>Stories for the form and summary states</td><td>One story per state</td><td>Every pull request that touches the components</td></tr>
+      <tr><td>Production</td><td>Flag-gated rollout, canary, synthetic order with a test account, RUM, error alerts</td><td>Always on</td><td>After merge</td></tr>
+    </tbody>
+  </table>
+  <figcaption>The checkout test plan by level</figcaption>
+</figure>
+<p>
+  <strong>Step 3, what I would not do.</strong> Not retest the pricing rules through the browser (unit tests do it in milliseconds), not call the real payment provider in every test (stub it, and test the integration separately in staging), not snapshot the whole checkout markup, not aim at a coverage number, and not copy every component test into an end-to-end test.
+</p>
+<p>
+  <strong>Step 4, the pipeline and reliability.</strong> The pipeline from the earlier topic applies: fast checks first, end-to-end tests sharded on a preview deployment, merge blocked on red, traces on failure. Tests create their own orders through an API, use unique emails, wait for conditions, and run in any order. A flaky test is quarantined within a day, has an owner, and is fixed or deleted. Unit tests use a fixed clock and a fixed currency rounding rule.
+</p>
+<p>
+  <strong>Step 5, release.</strong> The new checkout is behind a flag. It goes to staff, then 1% of users, with the error rate, payment success rate and checkout conversion compared against the old flow, and a rollback by flag if the payment success rate drops by more than an agreed amount. Synthetic monitoring places a test order every few minutes. After any incident, a test is added at the cheapest level that would have caught it.
+</p>
+<p>
+  <strong>What to say if asked about trade-offs.</strong> More end-to-end tests give more confidence in the whole, at the price of slower and more flaky builds, so I keep them few and push checks down. A mocked network gives fast tests and risks drift, so I add contract tests. Real browsers on three engines cost more minutes, so I run them for the critical journeys only. The approach rests on risk: where the cost of failure is highest (payment), I add the most layers.
+</p>
+
+<h3 id="s7-checklist">One-page testing checklist</h3>
+<p>
+  Run through <a class="figref" href="#f7-checklist"></a> over a design or an existing suite. Each line is a decision you should be able to state.
+</p>
+<figure class="diagram" id="f7-checklist">
+  <table class="stack">
+    <thead><tr><th>Area</th><th>Check</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Risks</strong></td><td>Ranked by cost and likelihood. Each has a cheapest level that catches it. Critical journeys named</td></tr>
+      <tr><td><strong>Static</strong></td><td>Strict types, lint, accessibility lint, API types generated from a schema</td></tr>
+      <tr><td><strong>Unit</strong></td><td>Pure logic tested with exact values and boundaries. Fake timers and clocks. Few mocks, only at boundaries</td></tr>
+      <tr><td><strong>Component</strong></td><td>Behaviour not implementation. Queries by role, label and text. Network mocked with MSW, unhandled requests fail. States: loading, empty, error, success</td></tr>
+      <tr><td><strong>Contract</strong></td><td>Consumer-driven contracts or schema checks between frontend and API. Breaking changes fail the provider build</td></tr>
+      <tr><td><strong>End-to-end</strong></td><td>Few, critical, short. Role locators, web-first assertions, no sleeps. Data per test. Third parties stubbed. Sign-in state reused</td></tr>
+      <tr><td><strong>Visual and accessibility</strong></td><td>Stories per state. Visual snapshots in a pinned environment with masks. Axe in components, stories and key pages. Keyboard paths scripted. Manual screen reader pass</td></tr>
+      <tr><td><strong>Performance</strong></td><td>Bundle budgets and Lighthouse CI on pull requests. RUM in production. Load tests before events</td></tr>
+      <tr><td><strong>Cross-browser</strong></td><td>Support policy from analytics. Critical journeys on three engines. Emulation for layout and touch. Real devices for the long tail</td></tr>
+      <tr><td><strong>Pipeline</strong></td><td>Fast checks first. Parallel and sharded. Cached. Under about 10 minutes for a pull request. Traces on failure. Merge blocked on red</td></tr>
+      <tr><td><strong>Coverage and quality</strong></td><td>Coverage as a flashlight with a floor. Patch coverage. Mutation testing on critical code. Escaped defects get a test</td></tr>
+      <tr><td><strong>Reliability</strong></td><td>Flake rate tracked. Quarantine with an owner and a deadline. At most one retry in CI. Isolated, disposable environments</td></tr>
+      <tr><td><strong>Production</strong></td><td>Feature flags with tests for both states and an expiry date. Canary with automatic rollback. Synthetic checks. Alerts tied to releases</td></tr>
+      <tr><td><strong>People</strong></td><td>Owners for suites. Tests reviewed like code. Testing in the definition of done. Time to fix flaky tests is planned</td></tr>
+    </tbody>
+  </table>
+  <figcaption>A one-page testing checklist for design and review</figcaption>
+</figure>
+<h5 class="qhead">Most Asked Interview Questions</h5>
+
+<div class="qa">
+<h3 class="q">Q1. How would you propose a test strategy for a new frontend system in an interview?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I start from risk, assign each risk to the cheapest level that catches it, say what I will not test, describe a pipeline that runs fast checks first, explain how I keep tests reliable, and finish with how I verify in production.</p>
+<ul>
+  <li><strong>Risks:</strong> what must never break (money, data, sign-in, the core journey), ranked by cost and likelihood.</li>
+  <li><strong>Levels:</strong> static checks and unit tests for logic, component tests with a mocked network for most of the interface, contract tests where teams are separate, and a few end-to-end tests for critical journeys.</li>
+  <li><strong>Exclusions:</strong> the framework, styling details and third-party code, and duplicated checks at several levels.</li>
+  <li><strong>Pipeline:</strong> fast checks on every pull request, sharded end-to-end tests on a preview deployment, merge blocked on red.</li>
+  <li><strong>Reliability:</strong> conditions instead of sleeps, isolated data, stubbed third parties, and a flaky-test policy.</li>
+  <li><strong>Production:</strong> flags, a canary with automatic rollback, synthetic checks and real user monitoring.</li>
+</ul>
+<p><strong>Why this order.</strong> It shows that I choose tests for a reason and that I know their costs, and it fits any prompt from a feed to a checkout. I adapt the emphasis: a feed needs pagination logic and performance checks, a chat needs ordering and reconnect tests, and a design system needs stories and visual tests.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What if I only gave you 30 seconds? (Risks, a trophy-shaped mix with a few end-to-end tests, a fast pipeline, and flags with a canary.)</li>
+  <li>What would you add with more budget? (Contract tests, visual tests, multi-browser runs and mutation testing on critical code.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q2. Testing pyramid or testing trophy: which one would you choose, and why?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I use the trophy shape for most frontend applications, with static analysis at the base, mostly component and integration tests, fewer unit tests and a thin layer of end-to-end tests. The reason is that component tests with a mocked network resemble real use and are still fast.</p>
+<ul>
+  <li><strong>The pyramid:</strong> many unit tests, fewer service tests, few end-to-end tests. Right about cost, but in a UI app many unit tests of components test implementation details.</li>
+  <li><strong>The trophy:</strong> from Kent C. Dodds, who put the most value on integration tests, and added static checks at the base. The slogan is to write tests that resemble how the software is used.</li>
+  <li><strong>What I keep from the pyramid:</strong> pure logic (pricing, parsing, state machines) gets unit tests, since they are fastest and most precise.</li>
+  <li><strong>What changes by situation:</strong> a library or a utility package is pyramid-shaped, a design system leans on stories, and a content site needs few tests.</li>
+</ul>
+<p><strong>The principle behind both.</strong> The closer a test is to real use, the more confidence it gives and the slower and costlier it is, so the best mix comes from the risks and not from the shape. The label matters less than being able to explain where each risk is caught.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What is the "ice cream cone" anti-pattern? (Mostly manual and end-to-end tests with few unit tests: slow, flaky and expensive.)</li>
+  <li>Where do contract and visual tests fit? (Beside the middle layers, covering API agreement and appearance.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q3. A team says "our tests are slow and flaky, and nobody trusts them". What do you do?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I measure first, then fix the biggest sources of time and flakiness, move checks to cheaper levels, and put ownership and a policy in place so that the problem does not return.</p>
+<ul>
+  <li><strong>Measure:</strong> run time per job and per test, flake rate per test over many runs, and what the tests caught in the last months.</li>
+  <li><strong>Flakiness:</strong> read the traces. Replace sleeps with conditions, isolate data, stub third parties, fix the clock, and use stable locators. Quarantine what cannot be fixed now, with an owner and a deadline, and do not hide it behind retries.</li>
+  <li><strong>Speed:</strong> parallelise and shard, cache installs and builds, run only affected tests, and share sign-in state.</li>
+  <li><strong>Shape:</strong> move checks that do not need a browser down to component and unit tests, and delete duplicates and tests nobody trusts.</li>
+  <li><strong>Process:</strong> a flaky test dashboard, an owner for each suite, a rule that a red build is fixed first, and time in the plan for test health.</li>
+</ul>
+<p><strong>Why retries are not the answer.</strong> In my simulation, 200 tests that each failed 1% of the time by chance made 87% of runs fail, and two retries brought it to 0.02% while multiplying the run time of the flaky tests and hiding them. Trust returns when a red build means a real problem.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>How do you get management to fund it? (Show lost developer hours, delayed releases and escaped bugs, and propose a time-boxed plan with targets.)</li>
+  <li>Is deleting tests acceptable? (Yes, when the test is flaky or duplicated, nobody will fix it and the risk is covered elsewhere.)</li>
+</ul>
+</div>
+</div>
+
+<div class="qa">
+<h3 class="q">Q4. What would you not test, and how do you decide when you have tested enough?</h3>
+<div class="answer">
+<p><strong>Short answer.</strong> I do not test the framework or library internals, styling details, trivial code, or the same behaviour at several levels. I have tested enough when the main risks each have a cheap, reliable check and the team can change code and release with confidence.</p>
+<ul>
+  <li><strong>Skip:</strong> that React renders or the browser clicks, pure markup with no behaviour, private implementation details, generated code, and third-party services (stub them and test the integration separately).</li>
+  <li><strong>Avoid duplication:</strong> a rule such as a discount is tested once, at the unit level, and not again through every screen.</li>
+  <li><strong>Enough means:</strong> each ranked risk has a named check, critical journeys are covered end-to-end, escaped defects are rare and each got a test, releases are routine and can be rolled back quickly.</li>
+  <li><strong>Signals that it is not enough:</strong> repeated production bugs in the same area, fear of refactoring, and manual regression checks before each release.</li>
+  <li><strong>Signals of too much:</strong> a slow, flaky suite, tests that fail on harmless changes, and many tests that nobody understands.</li>
+</ul>
+<p><strong>The honest answer.</strong> It is a judgement about risk and cost, which changes with the product. A prototype needs a few tests and fast rollback, and a payment system needs layers, audits and staged releases. I would show how I decide and name what I would watch to adjust.</p>
+<p><strong>Follow-ups interviewers ask.</strong></p>
+<ul class="followups">
+  <li>What would you test in a component that only displays props? (Probably nothing beyond a story for visual review, unless it contains conditions.)</li>
+  <li>How do you review test quality? (Ask whether a plausible bug would make this test fail, and use mutation testing on critical modules to check.)</li>
+</ul>
+</div>
+</div>
